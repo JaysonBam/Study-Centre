@@ -177,8 +177,8 @@ export function useCollections() {
       setProjectLoading(true);
       try {
         const data = await fetchHexForgeCollectionProject(code);
-        projectCacheRef.current.set(code, data);
         if (projectRequestIdRef.current !== requestId) return;
+        projectCacheRef.current.set(code, data);
         setProject(data);
       } catch (error) {
         console.error('Failed to load HexForge collection project:', error);

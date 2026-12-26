@@ -246,7 +246,7 @@ export function useSettingsEditor() {
       const newRooms = rooms.filter((r) => r.id < 0);
       const existingRooms = rooms.filter((r) => r.id > 0);
 
-      await Promise.all(
+      const roomUpdateResults = await Promise.allSettled(
         existingRooms.map(async (row) => {
           const payload = {
             name: row.name,
@@ -262,6 +262,10 @@ export function useSettingsEditor() {
           }
         }),
       );
+      const failedRoomUpdate = roomUpdateResults.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (failedRoomUpdate) throw failedRoomUpdate.reason;
 
       if (newRooms.length) {
         const insertPayloads = newRooms.map((row) => ({
@@ -281,7 +285,12 @@ export function useSettingsEditor() {
         const tempToCreated = new Map<number, RoomRow>(
           newRooms.map((row, index) => [row.id, createdRows[index]]),
         );
-        setRooms((current) => current.map((row) => tempToCreated.get(row.id) ?? row));
+        setRooms((current) =>
+          current.map((row) => {
+            const saved = tempToCreated.get(row.id);
+            return saved ? { ...row, id: saved.id } : row;
+          }),
+        );
         setBorrowableInputs((current) => {
           const next = { ...current };
           for (const [tempId, saved] of tempToCreated) {
@@ -297,7 +306,7 @@ export function useSettingsEditor() {
       const newCourses = courses.filter((c) => c.id < 0);
       const existingCourses = courses.filter((c) => c.id > 0);
 
-      await Promise.all(
+      const courseUpdateResults = await Promise.allSettled(
         existingCourses.map(async (course) => {
           const { data: updated, error } = await updateCourse(course.id, {
             name: course.name,
@@ -309,6 +318,10 @@ export function useSettingsEditor() {
           }
         }),
       );
+      const failedCourseUpdate = courseUpdateResults.find(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      if (failedCourseUpdate) throw failedCourseUpdate.reason;
 
       if (newCourses.length) {
         const { data: created, error } = await createCourses(
@@ -322,7 +335,12 @@ export function useSettingsEditor() {
         const tempToCreated = new Map<number, CourseRow>(
           newCourses.map((row, index) => [row.id, createdRows[index]]),
         );
-        setCourses((current) => current.map((row) => tempToCreated.get(row.id) ?? row));
+        setCourses((current) =>
+          current.map((row) => {
+            const saved = tempToCreated.get(row.id);
+            return saved ? { ...row, id: saved.id } : row;
+          }),
+        );
       }
 
       const hoursPayload = { start: opStart, end: opEnd };
