@@ -40,6 +40,7 @@ export const ProjectTimeline = () => {
     projectsLoading,
     projectsLoadError,
     updateProject,
+    patchProjectLocal,
     transitionProjectState,
   } = useProjects();
   const { activeStaffName, claimActiveStaffName } = useStaffSession();
@@ -287,16 +288,28 @@ export const ProjectTimeline = () => {
             />
           )}
           {activeTab === 'parts' && (
-            <CheckpointReview project={project} onAdvanceFromLockedReview={() => selectTab('quote')} />
+            <CheckpointReview
+              project={project}
+              onAdvanceFromLockedReview={() => selectTab('quote')}
+              onRevertToReview={() => selectTab('parts')}
+            />
           )}
           {activeTab === 'quote' && (
             <CheckpointConfirmation project={project} onAdvanceToProduction={() => selectTab('production')} />
           )}
           {activeTab === 'production' && (
-            <CheckpointPrinting project={project} onAdvanceToCollection={() => selectTab('collection')} />
+            <CheckpointPrinting
+              project={project}
+              onAdvanceToCollection={() => selectTab('collection')}
+              onRevertToProduction={() => selectTab('production')}
+            />
           )}
           {activeTab === 'collection' && (
-            <CheckpointCollection project={project} onReturnToProduction={() => selectTab('production')} />
+            <CheckpointCollection
+              project={project}
+              onReturnToProduction={() => selectTab('production')}
+              onRevertToCollection={() => selectTab('collection')}
+            />
           )}
         </div>
       </div>
@@ -322,7 +335,7 @@ export const ProjectTimeline = () => {
         project={project}
         open={openPanel === 'messages'}
         onClose={() => setOpenPanel(null)}
-        onProjectSynced={(updates) => updateProject(project.id, updates)}
+        onProjectSynced={(updates) => patchProjectLocal(project.id, updates)}
       />
     </div>
   );

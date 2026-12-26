@@ -82,24 +82,36 @@ export const findProjectFolderMatches = async (
   project: ProjectDescriptor,
 ): Promise<FolderMatch[]> => {
   const priorityPattern = new RegExp(`^P${Math.trunc(project.priorityNumber)}(?!\\d)`, 'i');
+  const folderResults = await Promise.all(
+    WORKFLOW_FOLDER_KEYS.map(async (workflowFolder) => {
+      const canonicalRoot = await realpath(workflowFolders[workflowFolder]);
+      const entries = await readdir(canonicalRoot, { withFileTypes: true });
+      const candidates = entries.filter((entry) => entry.isDirectory() && priorityPattern.test(entry.name));
+      const resolved = await Promise.all(
+        candidates.map(async (entry) => {
+          const absolutePath = await realpath(path.join(canonicalRoot, entry.name));
+          if (!isPathWithinRoot(canonicalRoot, absolutePath)) return null;
+          return {
+            absolutePath,
+            folderName: entry.name,
+            relativePath: entry.name,
+            workflowFolder,
+            ...scoreFolderCandidate(entry.name, project),
+          } satisfies FolderMatch;
+        }),
+      );
+      return resolved.filter((match): match is FolderMatch => match !== null);
+    }),
+  );
+
   const matches: FolderMatch[] = [];
   const seen = new Set<string>();
-  for (const workflowFolder of WORKFLOW_FOLDER_KEYS) {
-    const canonicalRoot = await realpath(workflowFolders[workflowFolder]);
-    const entries = await readdir(canonicalRoot, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory() || !priorityPattern.test(entry.name)) continue;
-      const absolutePath = await realpath(path.join(canonicalRoot, entry.name));
-      const identity = absolutePath.toLocaleLowerCase();
-      if (!isPathWithinRoot(canonicalRoot, absolutePath) || seen.has(identity)) continue;
+  for (const group of folderResults) {
+    for (const match of group) {
+      const identity = match.absolutePath.toLocaleLowerCase();
+      if (seen.has(identity)) continue;
       seen.add(identity);
-      matches.push({
-        absolutePath,
-        folderName: entry.name,
-        relativePath: entry.name,
-        workflowFolder,
-        ...scoreFolderCandidate(entry.name, project),
-      });
+      matches.push(match);
     }
   }
   return matches.sort(

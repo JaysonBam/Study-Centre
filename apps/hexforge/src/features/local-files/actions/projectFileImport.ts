@@ -58,7 +58,22 @@ export const analyzeProjectFiles = async (args: {
         errors.push(`File ${uploadedFile.name} was parsed but no printable parts were found.`);
         continue;
       }
-      for (const parsedPart of parsedParts) {
+      const uploadedImages = new Array<string | undefined>(parsedParts.length);
+      let nextImageIndex = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(4, parsedParts.length) }, async () => {
+          while (nextImageIndex < parsedParts.length) {
+            const index = nextImageIndex++;
+            const rawImageUrl = parsedParts[index].imageUrl;
+            uploadedImages[index] = rawImageUrl
+              ? (await args.uploadThumbnail(rawImageUrl)) || rawImageUrl
+              : undefined;
+          }
+        }),
+      );
+
+      for (let index = 0; index < parsedParts.length; index += 1) {
+        const parsedPart = parsedParts[index];
         partCounter += 1;
         const materials = parsedPart.materials ?? [];
         const primary = materials[0];
@@ -69,9 +84,7 @@ export const analyzeProjectFiles = async (args: {
         const secondaryPrice = secondary?.type ? args.getFilamentPrice(secondary.type) : 0;
         const hours = Math.floor(parsedPart.printingTime / 3600);
         const minutes = Math.floor((parsedPart.printingTime % 3600) / 60);
-        const imageUrl = parsedPart.imageUrl
-          ? (await args.uploadThumbnail(parsedPart.imageUrl)) || parsedPart.imageUrl
-          : undefined;
+        const imageUrl = uploadedImages[index];
 
         parts.push({
           partName: parsedPart.name || uploadedFile.name,

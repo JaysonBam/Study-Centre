@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, opendir, realpath, stat } from 'node:fs/promises';
+import { lstat, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -53,6 +53,16 @@ const readHiddenSystemPaths = async (rootPath: string): Promise<Set<string>> => 
   }
 };
 
+type ScannedCandidate = {
+  entryPath: string;
+  ancestorDirs: string[];
+  canonicalFile: string;
+  size: number;
+  modifiedMs: number;
+  modifiedAt: string;
+  classification: NonNullable<ReturnType<typeof classifySupportedFile>>;
+};
+
 export const scanProjectFiles = async (args: {
   rootPath: string;
   projectKey: string;
@@ -65,62 +75,109 @@ export const scanProjectFiles = async (args: {
   config: HelperConfig;
   registry: OpaqueRegistry;
 }): Promise<ProjectFilesResponse> => {
-  const canonicalRoot = await realpath(args.rootPath);
-  const canonicalProject = await realpath(args.projectFolder.absolutePath);
+  const [canonicalRoot, canonicalProject] = await Promise.all([
+    realpath(args.rootPath),
+    realpath(args.projectFolder.absolutePath),
+  ]);
   if (!isPathWithinRoot(canonicalRoot, canonicalProject))
     throw new Error('Project folder is outside the configured root.');
-  const hiddenSystemPaths = await readHiddenSystemPaths(canonicalProject);
-  const files: LocalProjectFile[] = [];
+
+  // Run Windows hidden/system attribute check concurrently with directory traversal.
+  const hiddenPromise = readHiddenSystemPaths(canonicalProject);
+  const candidates: ScannedCandidate[] = [];
   let truncated = false;
 
-  const visit = async (directoryPath: string, depth: number): Promise<void> => {
-    if (depth > MAX_RECURSION_DEPTH || files.length >= MAX_SUPPORTED_FILES) {
+  const visit = async (directoryPath: string, depth: number, ancestorDirs: string[]): Promise<void> => {
+    if (depth > MAX_RECURSION_DEPTH || candidates.length >= MAX_SUPPORTED_FILES) {
       truncated = true;
       return;
     }
-    const directory = await opendir(directoryPath).catch(() => null);
-    if (!directory) return;
-    for await (const entry of directory) {
-      if (files.length >= MAX_SUPPORTED_FILES) {
+    const entries = await readdir(directoryPath, { withFileTypes: true }).catch(() => null);
+    if (!entries) return;
+
+    const subdirs: Array<{ entryPath: string; resolvedLower: string }> = [];
+    const fileChecks: Promise<void>[] = [];
+
+    for (const entry of entries) {
+      if (candidates.length >= MAX_SUPPORTED_FILES) {
         truncated = true;
         break;
       }
       if (entry.name.startsWith('.') || TEMPORARY_FILE.test(entry.name)) continue;
+      if (entry.isSymbolicLink()) continue;
       const entryPath = path.join(directoryPath, entry.name);
-      if (hiddenSystemPaths.has(path.resolve(entryPath).toLocaleLowerCase())) continue;
-      const entryStats = await lstat(entryPath).catch(() => null);
-      if (!entryStats || entryStats.isSymbolicLink()) continue;
-      if (entryStats.isDirectory()) {
-        if (!SKIPPED_DIRECTORIES.has(entry.name.toLocaleLowerCase())) await visit(entryPath, depth + 1);
+
+      if (entry.isDirectory()) {
+        if (!SKIPPED_DIRECTORIES.has(entry.name.toLocaleLowerCase())) {
+          subdirs.push({ entryPath, resolvedLower: path.resolve(entryPath).toLocaleLowerCase() });
+        }
         continue;
       }
-      if (!entryStats.isFile()) continue;
+
       const classification = classifySupportedFile(entry.name);
       if (!classification) continue;
-      const canonicalFile = await realpath(entryPath).catch(() => null);
-      if (!canonicalFile || !isPathWithinRoot(canonicalProject, canonicalFile)) continue;
-      const currentStats = await stat(canonicalFile);
-      const relativePath = path.relative(canonicalProject, canonicalFile);
-      const fileId = args.registry.registerFile(args.config.identifierSecret, {
-        absolutePath: canonicalFile,
-        projectKey: args.projectKey,
-        relativePath,
-        size: currentStats.size,
-        modifiedMs: currentStats.mtimeMs,
-      });
-      files.push({
-        fileId,
-        filename: path.basename(canonicalFile),
-        relativePath,
-        relativeDirectory: path.dirname(relativePath) === '.' ? '' : path.dirname(relativePath),
-        size: currentStats.size,
-        modifiedAt: currentStats.mtime.toISOString(),
-        ...classification,
-      });
+
+      fileChecks.push(
+        (async () => {
+          const entryStats = await lstat(entryPath).catch(() => null);
+          if (!entryStats || entryStats.isSymbolicLink() || !entryStats.isFile()) return;
+          const canonicalFile = await realpath(entryPath).catch(() => null);
+          if (!canonicalFile || !isPathWithinRoot(canonicalProject, canonicalFile)) return;
+          if (candidates.length >= MAX_SUPPORTED_FILES) {
+            truncated = true;
+            return;
+          }
+          candidates.push({
+            entryPath,
+            ancestorDirs,
+            canonicalFile,
+            size: entryStats.size,
+            modifiedMs: entryStats.mtimeMs,
+            modifiedAt: entryStats.mtime.toISOString(),
+            classification,
+          });
+        })(),
+      );
     }
+
+    await Promise.all([
+      Promise.all(fileChecks),
+      Promise.all(
+        subdirs.map((subdir) => visit(subdir.entryPath, depth + 1, [...ancestorDirs, subdir.resolvedLower])),
+      ),
+    ]);
   };
 
-  await visit(canonicalProject, 0);
+  const [hiddenSystemPaths] = await Promise.all([hiddenPromise, visit(canonicalProject, 0, [])]);
+
+  const files: LocalProjectFile[] = [];
+  for (const candidate of candidates) {
+    if (
+      hiddenSystemPaths.size > 0 &&
+      (hiddenSystemPaths.has(path.resolve(candidate.entryPath).toLocaleLowerCase()) ||
+        candidate.ancestorDirs.some((dir) => hiddenSystemPaths.has(dir)))
+    ) {
+      continue;
+    }
+    const relativePath = path.relative(canonicalProject, candidate.canonicalFile);
+    const fileId = args.registry.registerFile(args.config.identifierSecret, {
+      absolutePath: candidate.canonicalFile,
+      projectKey: args.projectKey,
+      relativePath,
+      size: candidate.size,
+      modifiedMs: candidate.modifiedMs,
+    });
+    files.push({
+      fileId,
+      filename: path.basename(candidate.canonicalFile),
+      relativePath,
+      relativeDirectory: path.dirname(relativePath) === '.' ? '' : path.dirname(relativePath),
+      size: candidate.size,
+      modifiedAt: candidate.modifiedAt,
+      ...candidate.classification,
+    });
+  }
+
   files.sort(
     (left, right) =>
       left.group.localeCompare(right.group) || left.relativePath.localeCompare(right.relativePath),

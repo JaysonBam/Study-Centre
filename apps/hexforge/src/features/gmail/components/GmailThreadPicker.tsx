@@ -58,6 +58,8 @@ export const GmailThreadPicker = ({
     />
   ) : null;
 
+const FRESH_OPEN_WINDOW_MS = 30_000;
+
 const GmailThreadPickerDialog = ({
   onClose,
   onSelect,
@@ -73,39 +75,119 @@ const GmailThreadPickerDialog = ({
   const { notify } = useFeedback();
   const { error, linked, hiddenKeys, verified } = inbox;
   const items = inbox.detailsVerified ? inbox.items : noItems;
-  // Never paint yesterday's list in the frame before the opening check starts.
+  // Never paint yesterday's list in the frame before the opening check starts,
+  // but reuse a check that just completed seconds ago while refreshing in background.
+  const [freshOnOpen] = useState(
+    () =>
+      inbox.verified &&
+      inbox.detailsVerified &&
+      inbox.status === 'ready' &&
+      Boolean(inbox.checkedAt) &&
+      Date.now() - Date.parse(inbox.checkedAt!) < FRESH_OPEN_WINDOW_MS,
+  );
   const [openingCheck] = useState(inbox.isRefreshing ? inbox.checkId - 1 : inbox.checkId);
-  const openingVerified = inbox.checkId > openingCheck;
+  const openingVerified = freshOnOpen || inbox.checkId > openingCheck;
   const loading = inbox.isRefreshing || (!openingVerified && !error);
+  const [optimisticHidden, setOptimisticHidden] = useState<Map<string, boolean>>(() => new Map());
+  const [optimisticLinked, setOptimisticLinked] = useState<Map<string, GmailInboxProject>>(() => new Map());
+  const effectiveLinked = useMemo(() => {
+    if (optimisticLinked.size === 0) return linked;
+    const optimisticIds = new Set(Array.from(optimisticLinked.values()).map((project) => project.id));
+    const extras = Array.from(optimisticLinked.entries()).map(([key, project]) => {
+      const [accountEmail, threadId] = JSON.parse(key) as [string, string];
+      return {
+        id: project.id,
+        priorityNumber: project.priorityNumber,
+        gmailThreadId: threadId,
+        gmailAccountEmail: accountEmail,
+      };
+    });
+    return [...linked.filter((link) => !link.id || !optimisticIds.has(link.id)), ...extras];
+  }, [linked, optimisticLinked]);
+  const effectiveHiddenKeys = useMemo(() => {
+    if (optimisticHidden.size === 0 && optimisticLinked.size === 0) return hiddenKeys;
+    const next = new Set(hiddenKeys);
+    optimisticHidden.forEach((isHidden, key) => {
+      if (isHidden) next.add(key);
+      else next.delete(key);
+    });
+    optimisticLinked.forEach((_project, key) => {
+      next.delete(key);
+    });
+    return next;
+  }, [hiddenKeys, optimisticHidden, optimisticLinked]);
   const linkedKeys = useMemo(
-    () => (verified ? buildLinkedGmailThreadKeys(linked) : null),
-    [linked, verified],
+    () => (verified || freshOnOpen ? buildLinkedGmailThreadKeys(effectiveLinked) : null),
+    [effectiveLinked, freshOnOpen, verified],
   );
   const [search, setSearch] = useState('');
   const [hideLinked, setHideLinked] = useState(true);
   const [hideHidden, setHideHidden] = useState(true);
   const [view, setView] = useState<'action' | 'hidden' | 'linked' | 'all'>('action');
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [saving, setSaving] = useState<{ key: string; linking: boolean } | null>(null);
-  const busy = saving !== null;
+  const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
+  const busy = pendingKeys.size > 0;
+  const effectiveProjects = useMemo(() => {
+    if (optimisticLinked.size === 0) return inbox.projects;
+    const linkedByProjectId = new Map<string, string>();
+    optimisticLinked.forEach((project, key) => {
+      linkedByProjectId.set(project.id, key);
+    });
+    return inbox.projects.map((project) => {
+      const key = linkedByProjectId.get(project.id);
+      if (!key) return project;
+      const [accountEmail, threadId] = JSON.parse(key) as [string, string];
+      return { ...project, gmailThreadId: threadId, gmailAccountEmail: accountEmail };
+    });
+  }, [inbox.projects, optimisticLinked]);
   const suggestions = useMemo(() => {
-    const candidates = inbox.projects.filter((project) => !project.gmailThreadId);
+    const candidates = effectiveProjects.filter((project) => !project.gmailThreadId);
     return new Map(
-      actionMode && verified
+      actionMode && (verified || freshOnOpen)
         ? items
             .filter((item) => !linkedKeys?.has(gmailThreadKey(item.snapshot.accountEmail, item.threadId)))
             .map((item) => [item.threadId, suggestedGmailProject(item, candidates)])
         : [],
     );
-  }, [actionMode, verified, items, inbox.projects, linkedKeys]);
+  }, [actionMode, verified, freshOnOpen, items, effectiveProjects, linkedKeys]);
+
+  const searchIndex = useMemo(
+    () =>
+      new Map(
+        items.map((item) => [
+          item.threadId,
+          [
+            item.senderName,
+            item.senderEmail,
+            item.subject,
+            item.preview,
+            ...item.attachmentFilenames,
+            item.snapshot.accountEmail,
+            item.snapshot.mainContactEmail,
+            ...item.snapshot.messages.flatMap((message) => [
+              message.senderName,
+              message.senderEmail,
+              ...message.recipientEmails,
+              message.subject,
+              message.body,
+              ...message.attachments.map((attachment) => attachment.filename),
+            ]),
+          ]
+            .join('\n')
+            .toLowerCase(),
+        ]),
+      ),
+    [items],
+  );
 
   const availableItems = useMemo(() => {
-    if (!openingVerified || !verified || !linkedKeys) return [];
-    if (!actionMode) return visibleGmailThreads(items, linkedKeys, hideLinked, hiddenKeys, hideHidden);
+    if (!openingVerified || (!verified && !freshOnOpen) || !linkedKeys) return [];
+    if (!actionMode)
+      return visibleGmailThreads(items, linkedKeys, hideLinked, effectiveHiddenKeys, hideHidden);
     return items.filter((item) => {
       const key = gmailThreadKey(item.snapshot.accountEmail, item.threadId);
       const isLinked = linkedKeys.has(key);
-      const isHidden = !isLinked && hiddenKeys.has(key);
+      const isHidden = !isLinked && effectiveHiddenKeys.has(key);
       return (
         view === 'all' ||
         (view === 'linked'
@@ -120,40 +202,36 @@ const GmailThreadPickerDialog = ({
               ))
       );
     });
-  }, [items, linkedKeys, hiddenKeys, verified, openingVerified, hideLinked, hideHidden, actionMode, view]);
+  }, [
+    items,
+    linkedKeys,
+    effectiveHiddenKeys,
+    verified,
+    freshOnOpen,
+    openingVerified,
+    hideLinked,
+    hideHidden,
+    actionMode,
+    view,
+  ]);
   const filteredItems = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return availableItems;
-    return availableItems.filter((item) =>
-      [
-        item.senderName,
-        item.senderEmail,
-        item.subject,
-        item.preview,
-        ...item.attachmentFilenames,
-        item.snapshot.accountEmail,
-        item.snapshot.mainContactEmail,
-        ...item.snapshot.messages.flatMap((message) => [
-          message.senderName,
-          message.senderEmail,
-          ...message.recipientEmails,
-          message.subject,
-          message.body,
-          ...message.attachments.map((attachment) => attachment.filename),
-        ]),
-      ]
-        .join('\n')
-        .toLowerCase()
-        .includes(query),
-    );
-  }, [availableItems, search]);
+    return availableItems.filter((item) => searchIndex.get(item.threadId)?.includes(query));
+  }, [availableItems, search, searchIndex]);
 
   const load = () => refreshGmailInbox();
   const saveAction = async (item: GmailThreadListItem, project?: GmailInboxProject) => {
     const key = gmailThreadKey(item.snapshot.accountEmail, item.threadId);
-    if (busy || !verified || !linkedKeys || linkedKeys.has(key)) return;
-    setSaving({ key, linking: !!project });
+    if (pendingKeys.has(key) || (!verified && !freshOnOpen) || !linkedKeys || linkedKeys.has(key)) return;
     setSaveError(null);
+    setPendingKeys((current) => new Set(current).add(key));
+    const nextHidden = !effectiveHiddenKeys.has(key);
+    if (project) {
+      setOptimisticLinked((current) => new Map(current).set(key, project));
+    } else {
+      setOptimisticHidden((current) => new Map(current).set(key, nextHidden));
+    }
     try {
       if (project) {
         await linkProjectGmailThread(project.id, item.snapshot, true);
@@ -162,17 +240,34 @@ const GmailThreadPickerDialog = ({
           message: `Linked to ${project.priorityNumber == null ? 'project' : `P${project.priorityNumber}`}.`,
           tone: 'success',
         });
-      } else await setGmailThreadHidden(item.snapshot.accountEmail, item.threadId, !hiddenKeys.has(key));
+      } else await setGmailThreadHidden(item.snapshot.accountEmail, item.threadId, nextHidden);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'The email action could not be saved.');
     } finally {
-      setSaving(null);
+      if (project) {
+        setOptimisticLinked((current) => {
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        });
+      } else {
+        setOptimisticHidden((current) => {
+          const next = new Map(current);
+          next.delete(key);
+          return next;
+        });
+      }
+      setPendingKeys((current) => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
     }
   };
 
   useEffect(() => {
-    void refreshGmailInbox();
-  }, []);
+    if (!freshOnOpen) void refreshGmailInbox();
+  }, [freshOnOpen]);
 
   return (
     <div
@@ -334,7 +429,7 @@ const GmailThreadPickerDialog = ({
             items.length > 0 &&
             availableItems.length === 0 &&
             (!(hideLinked || hideHidden) || linkedKeys) &&
-            (!hideHidden || hiddenKeys) && (
+            (!hideHidden || effectiveHiddenKeys) && (
               <div className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[var(--forge-panel)] p-8 text-center text-sm font-semibold text-slate-600 dark:text-slate-400">
                 {actionMode
                   ? 'No emails in this view.'
@@ -351,8 +446,9 @@ const GmailThreadPickerDialog = ({
             {filteredItems.map((item) => {
               const key = gmailThreadKey(item.snapshot.accountEmail, item.threadId);
               const linked = linkedKeys?.has(key) || false;
-              const hidden = !linked && hiddenKeys?.has(key);
+              const hidden = !linked && effectiveHiddenKeys?.has(key);
               const suggestion = !linked ? suggestions.get(item.threadId) : null;
+              const itemPending = pendingKeys.has(key);
               return (
                 <div
                   key={item.threadId}
@@ -386,7 +482,7 @@ const GmailThreadPickerDialog = ({
                             <img src={gmailIcon} alt="" className="h-3.5 w-4" /> Open in Gmail
                           </a>
                           {linked ? (
-                            inbox.linked
+                            effectiveLinked
                               .filter(
                                 (link) =>
                                   link.id &&
@@ -418,10 +514,10 @@ const GmailThreadPickerDialog = ({
                                   variant="outline"
                                   className="gap-1.5 border-slate-200 dark:border-slate-700 font-semibold shadow-none"
                                   title={`${suggestion.studentName} · Created ${formatDate(suggestion.createdAt)}`}
-                                  disabled={busy || !verified}
+                                  disabled={itemPending || (!verified && !freshOnOpen)}
                                   onClick={() => void saveAction(item, suggestion)}
                                 >
-                                  {saving?.key === key && saving.linking ? (
+                                  {itemPending ? (
                                     <Loader2 size={13} className="animate-spin" />
                                   ) : (
                                     <Link2 size={13} />
@@ -433,7 +529,7 @@ const GmailThreadPickerDialog = ({
                               )}
                               <Button
                                 size="sm"
-                                disabled={busy}
+                                disabled={itemPending}
                                 onClick={() => {
                                   onSelect(item);
                                   onClose();
@@ -445,10 +541,10 @@ const GmailThreadPickerDialog = ({
                                 variant="ghost"
                                 size="sm"
                                 className="text-slate-500 dark:text-slate-400"
-                                disabled={busy || !verified}
+                                disabled={itemPending || (!verified && !freshOnOpen)}
                                 onClick={() => void saveAction(item)}
                               >
-                                {saving?.key === key && !saving.linking ? (
+                                {itemPending ? (
                                   <Loader2 size={14} className="animate-spin" />
                                 ) : hidden ? (
                                   'Unhide'
@@ -474,12 +570,12 @@ const GmailThreadPickerDialog = ({
                             variant="ghost"
                             size="sm"
                             className="text-xs text-slate-500 dark:text-slate-400"
-                            disabled={busy || !linkedKeys || !hiddenKeys || linked}
+                            disabled={itemPending || !linkedKeys || !effectiveHiddenKeys || linked}
                             title={linked ? 'Linked emails cannot be hidden.' : undefined}
                             aria-label={`${hidden ? 'Unhide' : 'Hide'} email: ${item.subject}`}
                             onClick={() => void saveAction(item)}
                           >
-                            {saving?.key === key && !saving.linking ? (
+                            {itemPending ? (
                               <Loader2 size={14} className="animate-spin" />
                             ) : linked ? (
                               'Linked'

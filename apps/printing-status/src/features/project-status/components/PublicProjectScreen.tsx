@@ -122,7 +122,9 @@ export default function PublicProjectView() {
     const heroMeta = heroMetaRef.current;
     if (!project || !shell || !logo || !heroCopy || !heroMeta) return;
 
+    let rafId: number | null = null;
     const measure = () => {
+      rafId = null;
       const shellRect = shell.getBoundingClientRect();
       const logoRect = logo.getBoundingClientRect();
       const copyRect = heroCopy.getBoundingClientRect();
@@ -132,52 +134,71 @@ export default function PublicProjectView() {
 
       const width = Math.max(shell.clientWidth, shell.scrollWidth);
       const height = Math.max(shell.clientHeight, shell.scrollHeight);
-      const startX = logoRect.left - shellRect.left + logoRect.width * 0.5;
-      const startY = logoRect.top - shellRect.top + logoRect.height * 0.95;
+      const startX = Math.round(logoRect.left - shellRect.left + logoRect.width * 0.5);
+      const startY = Math.round(logoRect.top - shellRect.top + logoRect.height * 0.95);
+      const fades = [
+        {
+          x: Math.round(copyRect.left - shellRect.left - 18),
+          y: Math.round(copyRect.top - shellRect.top - 14),
+          width: Math.round(copyRect.width + 36),
+          height: Math.round(copyRect.height + 28),
+        },
+        {
+          x: Math.round(metaRect.left - shellRect.left - 18),
+          y: Math.round(metaRect.top - shellRect.top - 12),
+          width: Math.round(metaRect.width + 36),
+          height: Math.round(metaRect.height + 24),
+        },
+        ...(progressRect
+          ? [
+              {
+                x: Math.round(progressRect.left - shellRect.left - 12),
+                y: Math.round(progressRect.top - shellRect.top - 10),
+                width: Math.round(progressRect.width + 24),
+                height: Math.round(progressRect.height + 20),
+              },
+            ]
+          : []),
+      ];
+      const nextPath = createFilamentPath(startX, startY, width, height);
 
-      setFilamentGeometry({
-        width,
-        height,
-        path: createFilamentPath(startX, startY, width, height),
-        fades: [
-          {
-            x: copyRect.left - shellRect.left - 18,
-            y: copyRect.top - shellRect.top - 14,
-            width: copyRect.width + 36,
-            height: copyRect.height + 28,
-          },
-          {
-            x: metaRect.left - shellRect.left - 18,
-            y: metaRect.top - shellRect.top - 12,
-            width: metaRect.width + 36,
-            height: metaRect.height + 24,
-          },
-          ...(progressRect
-            ? [
-                {
-                  x: progressRect.left - shellRect.left - 12,
-                  y: progressRect.top - shellRect.top - 10,
-                  width: progressRect.width + 24,
-                  height: progressRect.height + 20,
-                },
-              ]
-            : []),
-        ],
+      setFilamentGeometry((current) => {
+        if (
+          current &&
+          current.width === width &&
+          current.height === height &&
+          current.path === nextPath &&
+          current.fades.length === fades.length &&
+          current.fades.every(
+            (fade, index) =>
+              fade.x === fades[index].x &&
+              fade.y === fades[index].y &&
+              fade.width === fades[index].width &&
+              fade.height === fades[index].height,
+          )
+        ) {
+          return current;
+        }
+        return { width, height, path: nextPath, fades };
       });
     };
+    const scheduleMeasure = () => {
+      if (rafId === null) rafId = window.requestAnimationFrame(measure);
+    };
 
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(scheduleMeasure);
     observer.observe(shell);
     observer.observe(logo);
     observer.observe(heroCopy);
     observer.observe(heroMeta);
     if (progressRef.current) observer.observe(progressRef.current);
-    window.addEventListener('resize', measure);
+    window.addEventListener('resize', scheduleMeasure);
     measure();
 
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', scheduleMeasure);
     };
   }, [loading, project]);
 
@@ -605,6 +626,8 @@ function PartRow({
             component="img"
             src={part.thumbnail_url}
             alt={`${part.part_name} thumbnail`}
+            loading="lazy"
+            decoding="async"
             onError={onImageError}
             sx={{ width: '100%', height: '100%', objectFit: 'cover' }}
           />

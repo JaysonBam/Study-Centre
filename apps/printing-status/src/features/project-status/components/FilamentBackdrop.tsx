@@ -1,8 +1,13 @@
+import { memo } from 'react';
 import { Box } from '@mui/material';
 
 import type { FilamentGeometry } from '../model/filamentGeometry';
 
-export function FilamentBackdrop({ geometry }: { geometry: FilamentGeometry | null }) {
+export const FilamentBackdrop = memo(function FilamentBackdrop({
+  geometry,
+}: {
+  geometry: FilamentGeometry | null;
+}) {
   if (!geometry) return null;
 
   return (
@@ -42,4 +47,4 @@ export function FilamentBackdrop({ geometry }: { geometry: FilamentGeometry | nu
       </svg>
     </Box>
   );
-}
+});

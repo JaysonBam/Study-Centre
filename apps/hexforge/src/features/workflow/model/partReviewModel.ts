@@ -3,6 +3,7 @@ import type { Project } from '@/api/projectTypes';
 export type CheckpointReviewProps = {
   project: Project;
   onAdvanceFromLockedReview?: () => void;
+  onRevertToReview?: () => void;
 };
 
 export const hasDraggedFiles = (event: DragEvent) => {

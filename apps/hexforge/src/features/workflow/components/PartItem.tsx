@@ -175,15 +175,25 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
         });
         return;
       }
-      const copies: Partial<Part>[] = [];
-      for (let index = 0; index < count; index += 1) {
-        copies.push({
-          ...part,
-          imageUrl: part.imageUrl ? await copyPartThumbnail(part.imageUrl) : undefined,
-          printStatus: isVerifiedForReview ? 'VERIFIED' : 'DRAFT',
-          checkedBy: isVerifiedForReview ? part.checkedBy : undefined,
-        });
+      const imageUrls: Array<string | undefined> = new Array(count);
+      if (part.imageUrl) {
+        let nextIndex = 0;
+        const sourceUrl = part.imageUrl;
+        await Promise.all(
+          Array.from({ length: Math.min(4, count) }, async () => {
+            while (nextIndex < count) {
+              const currentIndex = nextIndex++;
+              imageUrls[currentIndex] = await copyPartThumbnail(sourceUrl);
+            }
+          }),
+        );
       }
+      const copies: Partial<Part>[] = Array.from({ length: count }, (_, index) => ({
+        ...part,
+        imageUrl: imageUrls[index],
+        printStatus: isVerifiedForReview ? 'VERIFIED' : 'DRAFT',
+        checkedBy: isVerifiedForReview ? part.checkedBy : undefined,
+      }));
       const saved = await addExtractedParts(projectId, copies);
       if (saved) {
         notify({
@@ -559,8 +569,6 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
                   onClick={handleUnverifyPart}
                   className="rounded-lg py-1.5"
                   disabled={pendingAction !== null}
-                  loading={pendingAction === 'unverify'}
-                  loadingText="Clearing…"
                 >
                   Clear Verification
                 </Button>
@@ -570,8 +578,6 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
                   onClick={handleVerifyPart}
                   className="rounded-lg py-1.5"
                   disabled={pendingAction !== null}
-                  loading={pendingAction === 'verify'}
-                  loadingText="Verifying…"
                 >
                   Verify Part
                 </Button>

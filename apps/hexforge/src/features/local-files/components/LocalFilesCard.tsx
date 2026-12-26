@@ -34,6 +34,7 @@ import {
   getExpectedWorkflowFolder,
   projectExpectsTbc,
 } from '@/features/local-files/actions/projectFolderWorkflow';
+import { setCachedProjectFiles } from '@/features/local-files/actions/projectLocalFileAvailability';
 
 type MatchedResolution = Extract<ProjectResolution, { status: 'matched' | 'created' }>;
 
@@ -126,8 +127,9 @@ export const LocalFilesCard = ({
     async (matched: MatchedResolution, signal?: AbortSignal) => {
       const response = await client.listProjectFiles(matched.projectKey, signal);
       setFiles(response.files);
+      setCachedProjectFiles(descriptor, client, response.files);
     },
-    [client],
+    [client, descriptor],
   );
 
   const resolveFolder = useCallback(

@@ -8,6 +8,10 @@ import { useFeedback } from '@/shared/context/FeedbackProvider';
 import { useLocalHelper } from '@/features/local-files/context/LocalHelperContext';
 import { getAvailableProjectFiles } from '@/features/local-files/actions/projectLocalFileAvailability';
 import {
+  getExpectedWorkflowFolder,
+  projectExpectsTbc,
+} from '@/features/local-files/actions/projectFolderWorkflow';
+import {
   downloadPreparedGmailAttachments,
   prepareGmailAttachmentDownload,
   type PreparedGmailAttachmentDownload,
@@ -57,6 +61,9 @@ export const ProjectCorrespondencePanel = ({
   const autoSyncedThread = useRef<string | null>(null);
   const cacheRevision = useRef(0);
   const refreshInFlight = useRef(false);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const descriptorKey = `${project.id}:${project.priorityNumber}:${project.studentName}:${project.studentNumber}:${getExpectedWorkflowFolder(project)}:${projectExpectsTbc(project)}`;
 
   const loadCached = useCallback(async () => {
     if (!project.gmailThreadId) {
@@ -75,21 +82,24 @@ export const ProjectCorrespondencePanel = ({
     }
   }, [project.gmailThreadId, project.id]);
 
-  const loadAvailableLocalFiles = useCallback(async () => {
-    if (!open || helperState !== 'connected') {
-      setAvailableLocalFiles(null);
-      setCheckingLocalFiles(false);
-      return;
-    }
-    setCheckingLocalFiles(true);
-    try {
-      setAvailableLocalFiles(await getAvailableProjectFiles(project, helperClient, true));
-    } catch {
-      setAvailableLocalFiles(null);
-    } finally {
-      setCheckingLocalFiles(false);
-    }
-  }, [helperClient, helperState, open, project]);
+  const loadAvailableLocalFiles = useCallback(
+    async (force = false) => {
+      if (!open || helperState !== 'connected') {
+        setAvailableLocalFiles(null);
+        setCheckingLocalFiles(false);
+        return;
+      }
+      setCheckingLocalFiles(true);
+      try {
+        setAvailableLocalFiles(await getAvailableProjectFiles(projectRef.current, helperClient, force));
+      } catch {
+        setAvailableLocalFiles(null);
+      } finally {
+        setCheckingLocalFiles(false);
+      }
+    },
+    [descriptorKey, helperClient, helperState, open],
+  );
 
   const refresh = useCallback(
     async (manual = false) => {
@@ -134,10 +144,12 @@ export const ProjectCorrespondencePanel = ({
   }, [loadCached, open]);
 
   useEffect(() => {
-    void loadAvailableLocalFiles();
-    window.addEventListener('focus', loadAvailableLocalFiles);
-    return () => window.removeEventListener('focus', loadAvailableLocalFiles);
-  }, [loadAvailableLocalFiles]);
+    if (!open) return;
+    void loadAvailableLocalFiles(false);
+    const onFocus = () => void loadAvailableLocalFiles(true);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loadAvailableLocalFiles, open]);
 
   useEffect(() => {
     if (!open || !project.gmailThreadId || !canUseGmail || autoSyncedThread.current === project.gmailThreadId)
@@ -207,7 +219,7 @@ export const ProjectCorrespondencePanel = ({
         helperClient,
         prepared as PreparedGmailAttachmentDownload,
       );
-      await Promise.all([loadCached(), loadAvailableLocalFiles()]);
+      await Promise.all([loadCached(), loadAvailableLocalFiles(true)]);
       notify({
         title: result.failed ? 'Attachment download completed with warnings' : 'Gmail attachment downloaded',
         message: `${result.saved} saved, ${result.skipped} skipped, ${result.renamed} safely renamed${result.failed ? `, ${result.failed} failed` : ''}.`,

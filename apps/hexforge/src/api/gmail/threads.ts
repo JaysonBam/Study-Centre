@@ -222,10 +222,12 @@ type GmailHistory = {
 const fullSyncIntervalMs = 3 * 60 * 60 * 1000;
 const pendingLists = new Map<string, Promise<GmailThreadListItem[]>>();
 let cacheGeneration = 0;
+const cleanedLegacyOwners = new Set<string>();
 // Every open checks Gmail. Replies make any already-running result ineligible for persistence.
 export const invalidateRecentGmailThreads = () => {
   cacheGeneration++;
   pendingLists.clear();
+  cleanedLegacyOwners.clear();
 };
 
 const listMatchingThreadIds = async (query: string, signal?: AbortSignal): Promise<string[]> => {
@@ -301,7 +303,11 @@ const loadRecent3dPrintThreads = async (
   const query = `${buildCurrentYearPrintEmailQuery('3d', year).replace(/\s+3d$/, '')} {${groupedTerms}}`;
   const generation = cacheGeneration;
   const key = `gmail-threads:${ownerId}`;
-  await removeReadSnapshots(['unread-gmail-v1:', 'recent-gmail-v2:']);
+  const cleanupKey = ownerId ?? '';
+  if (!cleanedLegacyOwners.has(cleanupKey)) {
+    cleanedLegacyOwners.add(cleanupKey);
+    await removeReadSnapshots(['unread-gmail-v1:', 'recent-gmail-v2:']);
+  }
   const [threadIds, profile, saved] = await Promise.all([
     listMatchingThreadIds(query, options.signal),
     fetchJson<{ emailAddress?: string; historyId?: string }>('/profile', options.signal),

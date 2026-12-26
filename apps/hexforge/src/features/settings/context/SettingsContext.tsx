@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { v4 as uuidv4 } from 'uuid';
 import { getConfig, getConfigEntries, saveConfigEntries, saveConfigEntry } from '@/api/settings';
+import { readSnapshot, writeSnapshot } from '@/shared/lib/persistentReads';
 import {
   defaultEmailSignature,
   defaultEmailTemplates,
@@ -69,6 +70,7 @@ interface SettingsContextType {
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 const SETTINGS_SAVE_DEBOUNCE_MS = 600;
+const SETTINGS_SNAPSHOT_KEY = 'settings-config-v1';
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useSettings = () => {
@@ -84,27 +86,107 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [settingsSaveError, setSettingsSaveError] = useState<string | null>(null);
   const saveTimersRef = useRef<Record<string, number>>({});
-  const skippedInitialSaveRef = useRef<Set<string>>(new Set());
+  const dirtyKeysRef = useRef<Set<string>>(new Set());
+  const keyGenerationRef = useRef<Record<string, number>>({});
+  const inFlightSavesRef = useRef<Map<string, number>>(new Map());
+  const cachedConfigRef = useRef<Record<string, unknown>>({});
+
+  const markDirty = (key: string) => {
+    dirtyKeysRef.current.add(key);
+    keyGenerationRef.current[key] = (keyGenerationRef.current[key] ?? 0) + 1;
+  };
 
   const [staffList, setStaffList] = useState<string[]>([]);
   const [printers, setPrinters] = useState<string[]>([]);
   const [brands, setBrands] = useState<string[]>([]);
   const [modules, setModules] = useState<Module[]>([]);
   const [filaments, setFilaments] = useState<Filament[]>(() => normalizeFilamentSettings([]));
-  const [providedFilamentPricePerGram, setProvidedFilamentPricePerGram] = useState(0);
+  const [providedFilamentPricePerGram, setProvidedFilamentPricePerGramState] = useState(0);
   const [emailTemplates, setEmailTemplates] = useState<EmailTemplates>(defaultEmailTemplates);
   const [emailSignature, setEmailSignature] = useState<EmailSignature>(defaultEmailSignature);
   const [emailSettingsSaving, setEmailSettingsSaving] = useState(false);
   const [emailSettingsSaveError, setEmailSettingsSaveError] = useState<string | null>(null);
 
+  const applyConfigMap = useCallback(
+    (
+      configMap: Record<string, unknown>,
+      preserveDirty: boolean,
+      options?: { partial?: boolean; requestGenerations?: Record<string, number> },
+    ) => {
+      const partial = options?.partial ?? false;
+      const requestGenerations = options?.requestGenerations;
+      const shouldApply = (key: string) =>
+        !preserveDirty ||
+        (!dirtyKeysRef.current.has(key) &&
+          !(key in saveTimersRef.current) &&
+          !(inFlightSavesRef.current.get(key) ?? 0) &&
+          (!requestGenerations || (keyGenerationRef.current[key] ?? 0) === (requestGenerations[key] ?? 0)));
+
+      const nextCached = { ...cachedConfigRef.current };
+      for (const [key, value] of Object.entries(configMap)) {
+        if (shouldApply(key)) nextCached[key] = value;
+      }
+      cachedConfigRef.current = nextCached;
+
+      if (shouldApply('settings_staff') && Array.isArray(configMap.settings_staff)) {
+        setStaffList(configMap.settings_staff as string[]);
+      }
+      if (shouldApply('settings_printers') && Array.isArray(configMap.settings_printers)) {
+        setPrinters(configMap.settings_printers as string[]);
+      }
+      if (shouldApply('settings_brands') && Array.isArray(configMap.settings_brands)) {
+        setBrands(configMap.settings_brands as string[]);
+      }
+      if (shouldApply('settings_modules') && Array.isArray(configMap.settings_modules)) {
+        setModules(
+          (configMap.settings_modules as Module[]).map((module) => ({
+            ...module,
+            defaultFilamentSource: normalizeFilamentSource(module.defaultFilamentSource),
+          })),
+        );
+      }
+      if (shouldApply('settings_filaments') && (!partial || 'settings_filaments' in configMap)) {
+        setFilaments(normalizeFilamentSettings(configMap.settings_filaments));
+      }
+      if (
+        shouldApply('settings_provided_filament_price_per_gram') &&
+        typeof configMap.settings_provided_filament_price_per_gram === 'number'
+      ) {
+        setProvidedFilamentPricePerGramState(configMap.settings_provided_filament_price_per_gram);
+      }
+      if (shouldApply('settings_email_templates') && (!partial || 'settings_email_templates' in configMap)) {
+        setEmailTemplates(normalizeEmailTemplates(configMap.settings_email_templates));
+      }
+      if (shouldApply('settings_email_signature') && (!partial || 'settings_email_signature' in configMap)) {
+        setEmailSignature(normalizeEmailSignature(configMap.settings_email_signature));
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
+    let active = true;
+    let hydrated = false;
+    let refreshed = false;
+
+    const hydrate = async () => {
+      const startGenerations = { ...keyGenerationRef.current };
+      const saved = await readSnapshot<Record<string, unknown>>(SETTINGS_SNAPSHOT_KEY);
+      if (!active || refreshed || !saved || typeof saved !== 'object') return;
+      hydrated = true;
+      applyConfigMap(saved, true, { requestGenerations: startGenerations });
+      setIsLoaded(true);
+    };
+
     const loadConfig = async () => {
       setSettingsLoadError(null);
+      const startGenerations = { ...keyGenerationRef.current };
 
       try {
         const { data, error } = await getConfig();
+        if (!active) return;
         if (error) {
-          setSettingsLoadError(error.message || 'Failed to load settings.');
+          if (!hydrated) setSettingsLoadError(error.message || 'Failed to load settings.');
           return;
         }
 
@@ -112,61 +194,64 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (acc, row) => ({ ...acc, [row.key]: row.value }),
           {} as Record<string, unknown>,
         );
-        if (Array.isArray(configMap.settings_staff)) setStaffList(configMap.settings_staff as string[]);
-        if (Array.isArray(configMap.settings_printers)) setPrinters(configMap.settings_printers as string[]);
-        if (Array.isArray(configMap.settings_brands)) setBrands(configMap.settings_brands as string[]);
-        if (Array.isArray(configMap.settings_modules)) {
-          setModules(
-            (configMap.settings_modules as Module[]).map((module) => ({
-              ...module,
-              defaultFilamentSource: normalizeFilamentSource(module.defaultFilamentSource),
-            })),
-          );
-        }
-        setFilaments(normalizeFilamentSettings(configMap.settings_filaments));
-        if (typeof configMap.settings_provided_filament_price_per_gram === 'number') {
-          setProvidedFilamentPricePerGram(configMap.settings_provided_filament_price_per_gram);
-        }
-        setEmailTemplates(normalizeEmailTemplates(configMap.settings_email_templates));
-        setEmailSignature(normalizeEmailSignature(configMap.settings_email_signature));
+        refreshed = true;
+        applyConfigMap(configMap, true, { requestGenerations: startGenerations });
+        void writeSnapshot(SETTINGS_SNAPSHOT_KEY, cachedConfigRef.current);
       } catch (error) {
+        if (!active) return;
         const message = error instanceof Error ? error.message : 'Unexpected settings load failure.';
-        setSettingsLoadError(message);
+        if (!hydrated) setSettingsLoadError(message);
       } finally {
-        setIsLoaded(true);
+        if (active) setIsLoaded(true);
       }
     };
-    loadConfig();
-  }, []);
+
+    void hydrate();
+    void loadConfig();
+    return () => {
+      active = false;
+    };
+  }, [applyConfigMap]);
 
   const queueConfigSave = useCallback(
     (key: string, value: unknown) => {
       if (!isLoaded || settingsLoadError) return;
+      if (!dirtyKeysRef.current.has(key)) return;
+      dirtyKeysRef.current.delete(key);
 
       setSettingsSaveError(null);
-
-      if (!skippedInitialSaveRef.current.has(key)) {
-        skippedInitialSaveRef.current.add(key);
-        return;
-      }
 
       window.clearTimeout(saveTimersRef.current[key]);
       saveTimersRef.current[key] = window.setTimeout(() => {
         delete saveTimersRef.current[key];
+        inFlightSavesRef.current.set(key, (inFlightSavesRef.current.get(key) ?? 0) + 1);
         void (async () => {
+          let failed = false;
           try {
             const { error } = await saveConfigEntry(key, value);
             if (error) {
+              failed = true;
               setSettingsSaveError(error.message || `Failed to save ${key}.`);
+            } else {
+              cachedConfigRef.current = { ...cachedConfigRef.current, [key]: value };
+              void writeSnapshot(SETTINGS_SNAPSHOT_KEY, cachedConfigRef.current);
             }
           } catch (error) {
+            failed = true;
             const message = error instanceof Error ? error.message : `Failed to save ${key}.`;
             setSettingsSaveError(message);
+          } finally {
+            const remaining = (inFlightSavesRef.current.get(key) ?? 1) - 1;
+            if (remaining > 0) inFlightSavesRef.current.set(key, remaining);
+            else inFlightSavesRef.current.delete(key);
+            if (failed && key in cachedConfigRef.current) {
+              applyConfigMap({ [key]: cachedConfigRef.current[key] }, true, { partial: true });
+            }
           }
         })();
       }, SETTINGS_SAVE_DEBOUNCE_MS);
     },
-    [isLoaded, settingsLoadError],
+    [applyConfigMap, isLoaded, settingsLoadError],
   );
 
   useEffect(() => {
@@ -202,21 +287,45 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [providedFilamentPricePerGram, queueConfigSave]);
 
   // Actions
-  const addStaff = (name: string) => setStaffList((prev) => [...prev, name]);
-  const removeStaff = (name: string) => setStaffList((prev) => prev.filter((s) => s !== name));
+  const setProvidedFilamentPricePerGram = (price: number) => {
+    markDirty('settings_provided_filament_price_per_gram');
+    setProvidedFilamentPricePerGramState(price);
+  };
 
-  const addPrinter = (name: string) => setPrinters((prev) => [...prev, name]);
-  const removePrinter = (name: string) => setPrinters((prev) => prev.filter((p) => p !== name));
+  const addStaff = (name: string) => {
+    markDirty('settings_staff');
+    setStaffList((prev) => [...prev, name]);
+  };
+  const removeStaff = (name: string) => {
+    markDirty('settings_staff');
+    setStaffList((prev) => prev.filter((s) => s !== name));
+  };
 
-  const addBrand = (name: string) => setBrands((prev) => [...prev, name]);
-  const removeBrand = (name: string) => setBrands((prev) => prev.filter((b) => b !== name));
+  const addPrinter = (name: string) => {
+    markDirty('settings_printers');
+    setPrinters((prev) => [...prev, name]);
+  };
+  const removePrinter = (name: string) => {
+    markDirty('settings_printers');
+    setPrinters((prev) => prev.filter((p) => p !== name));
+  };
+
+  const addBrand = (name: string) => {
+    markDirty('settings_brands');
+    setBrands((prev) => [...prev, name]);
+  };
+  const removeBrand = (name: string) => {
+    markDirty('settings_brands');
+    setBrands((prev) => prev.filter((b) => b !== name));
+  };
 
   const addModule = (
     code: string,
     lecturer: string,
     modulePayment: boolean = false,
     defaultFilamentSource: FilamentSource = DEFAULT_FILAMENT_SOURCE,
-  ) =>
+  ) => {
+    markDirty('settings_modules');
     setModules((prev) => [
       ...prev,
       {
@@ -227,8 +336,13 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         defaultFilamentSource: normalizeFilamentSource(defaultFilamentSource),
       },
     ]);
-  const removeModule = (id: string) => setModules((prev) => prev.filter((m) => m.id !== id));
+  };
+  const removeModule = (id: string) => {
+    markDirty('settings_modules');
+    setModules((prev) => prev.filter((m) => m.id !== id));
+  };
   const updateModule = (id: string, updates: Partial<Module>) => {
+    markDirty('settings_modules');
     const normalizedUpdates =
       'defaultFilamentSource' in updates
         ? {
@@ -239,7 +353,8 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setModules((prev) => prev.map((m) => (m.id === id ? { ...m, ...normalizedUpdates } : m)));
   };
 
-  const addFilament = (f: Omit<Filament, 'id'>) =>
+  const addFilament = (f: Omit<Filament, 'id'>) => {
+    markDirty('settings_filaments');
     setFilaments((prev) => {
       if (prev.some((filament) => filament.type.toLowerCase() === f.type.toLowerCase())) {
         return prev;
@@ -247,15 +362,20 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       return normalizeFilamentSettings([...prev, { ...f, id: uuidv4() }]);
     });
-  const removeFilament = (id: string) =>
+  };
+  const removeFilament = (id: string) => {
+    markDirty('settings_filaments');
     setFilaments((prev) => normalizeFilamentSettings(prev.filter((f) => f.id !== id)));
+  };
   const updateFilament = (id: string, updates: Partial<Filament>) => {
+    markDirty('settings_filaments');
     setFilaments((prev) =>
       normalizeFilamentSettings(prev.map((f) => (f.id === id ? { ...f, ...updates } : f))),
     );
   };
 
   const updateEmailTemplate = (key: EmailTemplateKey, updates: Partial<EmailTemplate>) => {
+    markDirty('settings_email_templates');
     setEmailSettingsSaveError(null);
     setEmailTemplates((prev) => ({
       ...prev,
@@ -268,6 +388,7 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const updateEmailSignature = (updates: Partial<EmailSignature>) => {
+    markDirty('settings_email_signature');
     setEmailSettingsSaveError(null);
     setEmailSignature((prev) => ({ ...prev, ...updates }));
   };
@@ -312,6 +433,14 @@ export const SettingsProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return false;
       }
 
+      dirtyKeysRef.current.delete('settings_email_templates');
+      dirtyKeysRef.current.delete('settings_email_signature');
+      cachedConfigRef.current = {
+        ...cachedConfigRef.current,
+        settings_email_templates: emailTemplates,
+        settings_email_signature: emailSignature,
+      };
+      void writeSnapshot(SETTINGS_SNAPSHOT_KEY, cachedConfigRef.current);
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unexpected email settings save failure.';

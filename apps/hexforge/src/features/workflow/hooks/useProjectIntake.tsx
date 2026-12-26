@@ -31,7 +31,7 @@ export function useProjectIntake(props: { project?: Project; initialGmailThread?
   const { project, initialGmailThread } = props;
   const navigate = useNavigate();
 
-  const { addProject, updateProject, projectSummaries } = useProjects();
+  const { addProject, updateProject, patchProjectLocal, projectSummaries } = useProjects();
 
   const { modules } = useSettings();
 
@@ -117,7 +117,7 @@ export function useProjectIntake(props: { project?: Project; initialGmailThread?
         if (project.gmailThreadId && project.gmailThreadId !== item.threadId)
           await unlinkProjectGmailThread(project.id);
         await linkProjectGmailThread(project.id, item.snapshot);
-        updateProject(project.id, {
+        patchProjectLocal(project.id, {
           gmailThreadId: item.snapshot.id,
           gmailAccountEmail: item.snapshot.accountEmail,
           gmailThreadSubject: item.snapshot.subject,
@@ -163,7 +163,7 @@ export function useProjectIntake(props: { project?: Project; initialGmailThread?
     setGmailLinking(true);
     try {
       await unlinkProjectGmailThread(project.id);
-      updateProject(project.id, {
+      patchProjectLocal(project.id, {
         gmailThreadId: null,
         gmailAccountEmail: null,
         gmailThreadSubject: null,

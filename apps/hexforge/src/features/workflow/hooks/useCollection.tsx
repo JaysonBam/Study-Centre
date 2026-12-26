@@ -11,8 +11,12 @@ import { buildProjectQuoteAttachment } from '@/features/reports/lib/projectQuote
 import { copyRichTextToClipboard } from '@/shared/lib/clipboard';
 import { getPartFilamentSource, isProvidedFilamentSource } from '@/features/settings/model/filamentSource.ts';
 
-export function useCollection(props: { project: Project; onReturnToProduction?: () => void }) {
-  const { project, onReturnToProduction } = props;
+export function useCollection(props: {
+  project: Project;
+  onReturnToProduction?: () => void;
+  onRevertToCollection?: () => void;
+}) {
+  const { project, onReturnToProduction, onRevertToCollection } = props;
   const { updateProject, transitionPartStatus } = useProjects();
 
   const {
@@ -69,14 +73,17 @@ export function useCollection(props: { project: Project; onReturnToProduction?: 
       const technicianName = await requestStaffName('returning this part for reprint');
       if (!technicianName) return;
 
-      const result = await transitionPartStatus({
+      const transition = transitionPartStatus({
         projectId: project.id,
         partId: part.id,
         action: 'RETURN_FOR_REPRINT',
         technicianName,
         reason: 'Returned for reprint.',
       });
+      onReturnToProduction?.();
+      const result = await transition;
       if (!result.ok) {
+        onRevertToCollection?.();
         await showMessage({ title: 'Part was not returned', messages: result.errors, tone: 'error' });
         return;
       }
@@ -85,7 +92,6 @@ export function useCollection(props: { project: Project; onReturnToProduction?: 
         message: `${part.partName} is back in the normal printing queue.`,
         tone: 'success',
       });
-      onReturnToProduction?.();
     } finally {
       setCollectionAction(null);
     }
@@ -139,24 +145,28 @@ export function useCollection(props: { project: Project; onReturnToProduction?: 
     const staffName = await requestStaffName('collecting these parts');
     if (!staffName) return;
 
+    const uncollectedParts = printableCollectionParts.filter((part) => part.printStatus !== 'COLLECTED');
+    if (uncollectedParts.length === 0) return;
+
     setCollectionAction('all');
-    let collectedCount = 0;
     try {
-      for (const part of printableCollectionParts) {
-        if (part.printStatus !== 'COLLECTED') {
-          const result = await transitionPartStatus({
+      const technician = staffName.trim();
+      const results = await Promise.all(
+        uncollectedParts.map((part) =>
+          transitionPartStatus({
             projectId: project.id,
             partId: part.id,
             action: 'COLLECT_PART',
-            technicianName: staffName.trim(),
-          });
-          if (!result.ok) {
-            await showMessage({ title: 'Collection stopped', messages: result.errors, tone: 'error' });
-            return;
-          }
-          collectedCount += 1;
-        }
+            technicianName: technician,
+          }),
+        ),
+      );
+      const failed = results.find((result) => !result.ok);
+      if (failed) {
+        await showMessage({ title: 'Collection stopped', messages: failed.errors, tone: 'error' });
+        return;
       }
+      const collectedCount = results.length;
       notify({
         title: 'Collection complete',
         message: `${collectedCount} ${collectedCount === 1 ? 'part was' : 'parts were'} marked collected.`,

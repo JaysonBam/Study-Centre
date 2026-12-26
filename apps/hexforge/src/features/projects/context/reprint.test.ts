@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Part, Project } from '@/api/projectTypes.ts';
-import { applyOptimisticPartTransition } from '@/features/projects/context/optimisticTransitions.ts';
+import {
+  applyOptimisticPartTransition,
+  applyOptimisticProjectTransition,
+  rollbackFieldEdits,
+  rollbackTransition,
+} from '@/features/projects/context/optimisticTransitions.ts';
 import {
   buildDashboardLanes,
   getNextAction,
@@ -153,4 +158,125 @@ test('parts waiting in collection can also be sent back for reprint', () => {
     assert.equal(after.parts[0].printStatus, 'READY');
     assert.equal(buildDashboardLanes([after]).readyToPrint.length, 1);
   }
+});
+
+test('optimistic part collection advances project state to partially collected and closed', () => {
+  const readyProject = makeProject([
+    { ...makePart('part-1'), printStatus: 'PRINTED', collectedBy: undefined, collectedAt: undefined },
+    { ...makePart('part-2'), printStatus: 'PRINTED', collectedBy: undefined, collectedAt: undefined },
+  ]);
+  readyProject.state = 'READY_FOR_COLLECTION';
+  readyProject.archived = false;
+
+  const afterFirst = applyOptimisticPartTransition([readyProject], {
+    projectId: readyProject.id,
+    partId: 'part-1',
+    action: 'COLLECT_PART',
+    technicianName: 'Desk staff',
+  })[0];
+  assert.equal(afterFirst.state, 'PARTIALLY_COLLECTED');
+  assert.equal(afterFirst.parts[0].printStatus, 'COLLECTED');
+  assert.equal(afterFirst.parts[1].printStatus, 'PRINTED');
+
+  const afterSecond = applyOptimisticPartTransition([afterFirst], {
+    projectId: readyProject.id,
+    partId: 'part-2',
+    action: 'COLLECT_PART',
+    technicianName: 'Desk staff',
+  })[0];
+  assert.equal(afterSecond.state, 'CLOSED');
+  assert.equal(afterSecond.parts[1].printStatus, 'COLLECTED');
+
+  const partial = rollbackTransition(afterSecond, readyProject, 'part-1');
+  assert.equal(partial.state, 'PARTIALLY_COLLECTED');
+  assert.equal(partial.parts[0].printStatus, 'PRINTED');
+  assert.equal(partial.parts[1].printStatus, 'COLLECTED');
+  assert.deepEqual(rollbackTransition(partial, readyProject, 'part-2'), readyProject);
+
+  // Out-of-order concurrent failure: part-2 captured optimistic PARTIALLY_COLLECTED before failing second.
+  const afterPart1Fail = rollbackTransition(afterSecond, readyProject, 'part-1');
+  const afterBothFail = rollbackTransition(afterPart1Fail, afterFirst, 'part-2');
+  assert.equal(afterBothFail.state, 'READY_FOR_COLLECTION');
+  assert.deepEqual(
+    afterBothFail.parts.map((part) => part.printStatus),
+    ['PRINTED', 'PRINTED'],
+  );
+});
+
+test('rejected Finish Print rolls back part status and removes Move to Collection readiness locally', () => {
+  const printingPart: Part = {
+    ...makePart('active-part'),
+    printStatus: 'PRINTING',
+    removedBy: undefined,
+    collectedBy: undefined,
+    collectedAt: undefined,
+    printRuns: [
+      {
+        id: 5,
+        part_id: 'active-part',
+        project_id: 'RETURN',
+        machine_name: 'Printer A',
+        started_by: 'Printing staff',
+        started_at: '2026-10-02T08:00:00.000Z',
+        outcome: null,
+      },
+    ],
+  };
+  const printedPart: Part = {
+    ...makePart('done-part'),
+    printStatus: 'PRINTED',
+    collectedBy: undefined,
+    collectedAt: undefined,
+  };
+  const before: Project = {
+    ...makeProject([printingPart, printedPart]),
+    state: 'IN_PRODUCTION',
+    archived: false,
+  };
+
+  const optimistic = applyOptimisticPartTransition([before], {
+    projectId: before.id,
+    partId: 'active-part',
+    action: 'FINISH_PRINT',
+    technicianName: 'Printing staff',
+  })[0];
+  assert.equal(optimistic.parts[0].printStatus, 'PRINTED');
+  assert.equal(getNextAction(optimistic), 'Move to collection');
+
+  const rolledBack = rollbackTransition(optimistic, before, 'active-part');
+  assert.equal(rolledBack.state, 'IN_PRODUCTION');
+  assert.equal(rolledBack.parts[0].printStatus, 'PRINTING');
+  assert.equal(rolledBack.parts[0].removedBy, undefined);
+  assert.equal(rolledBack.parts[0].printRuns?.[0].outcome, null);
+  assert.equal(getNextAction(rolledBack), 'Finish or fail active prints');
+});
+
+test('rejected project transition and failed field edits restore prior values while keeping newer edits', () => {
+  const before: Project = {
+    ...makeProject(),
+    state: 'IN_PRODUCTION',
+    printLabel: 'Shelf A',
+    studentName: 'Original Student',
+    course: 'COS 110',
+  };
+  const optimistic = applyOptimisticProjectTransition([before], {
+    projectId: before.id,
+    action: 'MARK_READY_FOR_COLLECTION',
+    printLabel: 'Shelf B',
+  })[0];
+  assert.equal(optimistic.state, 'READY_FOR_COLLECTION');
+  assert.equal(optimistic.printLabel, 'Shelf B');
+
+  const rolledBackProject = rollbackTransition(optimistic, before);
+  assert.equal(rolledBackProject.state, 'IN_PRODUCTION');
+  assert.equal(rolledBackProject.printLabel, 'Shelf A');
+
+  const edited = { ...before, studentName: 'Failed Edit', course: 'MRN 422' };
+  const restored = rollbackFieldEdits(
+    edited,
+    { studentName: 'Original Student', course: 'COS 110' },
+    new Set(['course']),
+  );
+  assert.equal(restored.studentName, 'Original Student');
+  assert.equal(restored.course, 'MRN 422');
 });

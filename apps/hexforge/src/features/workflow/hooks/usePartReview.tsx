@@ -9,7 +9,7 @@ import { analyzeProjectFiles } from '@/features/local-files/actions/projectFileI
 import { type CheckpointReviewProps, hasDraggedFiles } from '../model/partReviewModel';
 
 export function usePartReview(props: CheckpointReviewProps) {
-  const { project, onAdvanceFromLockedReview } = props;
+  const { project, onAdvanceFromLockedReview, onRevertToReview } = props;
   const { transitionProjectState, addExtractedParts, addPart } = useProjects();
 
   const { getFilamentPrice } = useSettings();
@@ -121,14 +121,17 @@ export function usePartReview(props: CheckpointReviewProps) {
     }
 
     setAdvancing(true);
-    const result = await transitionProjectState({
+    const transition = transitionProjectState({
       projectId: project.id,
       action: 'COMPLETE_REVIEW',
       technicianName,
     });
+    onAdvanceFromLockedReview?.();
+    const result = await transition;
     setAdvancing(false);
 
     if (!result.ok) {
+      onRevertToReview?.();
       await showMessage({ title: 'Cannot move to quote', messages: result.errors, tone: 'error' });
       return;
     }
@@ -138,7 +141,6 @@ export function usePartReview(props: CheckpointReviewProps) {
     } else {
       notify({ title: 'Review complete', message: 'Project moved to Quote.', tone: 'success' });
     }
-    onAdvanceFromLockedReview?.();
   };
 
   const handleManualAdd = () => {

@@ -20,7 +20,8 @@ export default defineConfig({
 
           if (id.includes('@tiptap') || id.includes('prosemirror')) return 'editor';
           if (id.includes('@supabase')) return 'supabase';
-          if (id.includes('pdf-lib') || id.includes('jszip')) return 'documents';
+          if (id.includes('pdf-lib')) return 'pdf-lib';
+          if (id.includes('jszip')) return 'jszip';
           if (id.includes('lucide-react')) return 'icons';
 
           return 'vendor';

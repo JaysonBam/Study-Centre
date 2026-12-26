@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readdir, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,7 +14,7 @@ import {
   syncProjectFolder,
   type WorkflowFolderPaths
 } from '../src/main/features/folders.ts';
-import { classifySupportedFile } from '../src/main/features/fileScanner.ts';
+import { classifySupportedFile, scanProjectFiles } from '../src/main/features/fileScanner.ts';
 import { isOpaqueFileId, OpaqueRegistry } from '../src/main/shared/registry.ts';
 
 const project = {
@@ -128,4 +128,29 @@ test('junction or symlink escapes are rejected by canonical containment', async 
   }
   const canonicalOutside = await import('node:fs/promises').then(({ realpath }) => realpath(link));
   assert.equal(isPathWithinRoot(root, canonicalOutside), false);
+});
+
+test('parallel project file scanning returns sorted supported files and skips temp/ignored folders', async () => {
+  const folders = await makeWorkflowFolders();
+  const created = await createProjectFolder(folders, project);
+  await mkdir(path.join(created.absolutePath, 'plates'), { recursive: true });
+  await mkdir(path.join(created.absolutePath, '.git'), { recursive: true });
+  await Promise.all([
+    writeFile(path.join(created.absolutePath, 'part.stl'), 'solid'),
+    writeFile(path.join(created.absolutePath, '~$temp.stl'), 'temp'),
+    writeFile(path.join(created.absolutePath, 'plates', 'plate1.gcode.3mf'), 'PK'),
+    writeFile(path.join(created.absolutePath, '.git', 'ignored.stl'), 'solid'),
+  ]);
+  const registry = new OpaqueRegistry();
+  const projectKey = registry.registerProject(created);
+  const result = await scanProjectFiles({
+    rootPath: folders.to_be_printed,
+    projectKey,
+    projectFolder: created,
+    config: { identifierSecret: 'secret-secret-secret-secret-secret' } as never,
+    registry,
+  });
+  assert.equal(result.totalFiles, 2);
+  assert.deepEqual(result.counts, { model: 1, print_ready: 1 });
+  assert.deepEqual(result.files.map((file) => file.filename), ['part.stl', 'plate1.gcode.3mf']);
 });

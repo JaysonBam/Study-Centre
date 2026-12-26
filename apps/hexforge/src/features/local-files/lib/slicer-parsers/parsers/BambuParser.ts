@@ -118,121 +118,121 @@ export async function parseBambu(zip: JSZip, startPartNumber: number, filename: 
 
   // One file can contain multiple plates(parts), each plate(part) can contain multiple materials
   try {
-    const projectSettings = JSON.parse(await configFile.async('string'));
+    const [configText, sliceInfoText] = await Promise.all([
+      configFile.async('string'),
+      sliceInfoFile.async('string'),
+    ]);
+    const projectSettings = JSON.parse(configText);
     const filament_costs: number[] = projectSettings?.filament_cost || [];
     const filament_types: string[] = projectSettings?.filament_type || [];
     const filament_vendors: string[] = projectSettings?.filament_vendor || [];
 
-    const sliceInfoXml = new DOMParser().parseFromString(await sliceInfoFile.async('string'), 'text/xml');
-    const plates = sliceInfoXml.querySelectorAll('plate');
-    const parts: Part[] = [];
-    for (let i = 0; i < plates.length; i++) {
-      const plate = plates[i];
-      const positionalIndex = i + 1;
-      const metadataEntries = Array.from(plate.querySelectorAll('metadata'));
-      const plateIndex = getBambuPlateIndex(metadataEntries, positionalIndex);
+    const sliceInfoXml = new DOMParser().parseFromString(sliceInfoText, 'text/xml');
+    const plates = Array.from(sliceInfoXml.querySelectorAll('plate'));
+    return Promise.all(
+      plates.map(async (plate, i) => {
+        const positionalIndex = i + 1;
+        const metadataEntries = Array.from(plate.querySelectorAll('metadata'));
+        const plateIndex = getBambuPlateIndex(metadataEntries, positionalIndex);
 
-      const number = startPartNumber + i;
-      let name = filename;
-      if (plates.length > 1) {
-        name = `${filename}_${i + 1}`;
-      }
-      // Generate Name from Plate JSON (e.g. "Torus x6, wipe_tower")
-      name = await generatePartName(zip, plateIndex, positionalIndex, name);
+        const number = startPartNumber + i;
+        const fallbackName = plates.length > 1 ? `${filename}_${i + 1}` : filename;
+        const imageFile = findBambuPlateFile(
+          zip,
+          metadataEntries,
+          'thumbnail_file',
+          `Metadata/plate_${plateIndex}.png`,
+          `Metadata/plate_${positionalIndex}.png`,
+        );
 
-      const predictionEl = plate.querySelector('metadata[key="prediction"]');
-      const printingTime = predictionEl ? parseFloat(predictionEl.getAttribute('value') || '0') : 0;
+        const [name, imageUrl] = await Promise.all([
+          generatePartName(zip, plateIndex, positionalIndex, fallbackName),
+          extractImage(imageFile, `Part ${positionalIndex}`),
+        ]);
 
-      const rawMaterials: Material[] = [];
-      const filamentEntries = plate.querySelectorAll('filament');
-      for (let fi = 0; fi < filamentEntries.length; fi++) {
-        const filament = filamentEntries[fi];
+        const predictionEl = plate.querySelector('metadata[key="prediction"]');
+        const printingTime = predictionEl ? parseFloat(predictionEl.getAttribute('value') || '0') : 0;
 
-        const candidateAttrs = [
-          'filament_id',
-          'filamentIndex',
-          'filament_index',
-          'filament-id',
-          'id',
-          'index',
-          'extruder',
-          'slot',
-          'tool',
-        ];
-        let idAttr: string | null = null;
-        for (const a of candidateAttrs) {
-          const v = filament.getAttribute(a);
-          if (v != null) {
-            idAttr = v;
-            break;
+        const rawMaterials: Material[] = [];
+        const filamentEntries = plate.querySelectorAll('filament');
+        for (let fi = 0; fi < filamentEntries.length; fi++) {
+          const filament = filamentEntries[fi];
+
+          const candidateAttrs = [
+            'filament_id',
+            'filamentIndex',
+            'filament_index',
+            'filament-id',
+            'id',
+            'index',
+            'extruder',
+            'slot',
+            'tool',
+          ];
+          let idAttr: string | null = null;
+          for (const a of candidateAttrs) {
+            const v = filament.getAttribute(a);
+            if (v != null) {
+              idAttr = v;
+              break;
+            }
+          }
+          if (idAttr == null) idAttr = String(fi + 1);
+
+          let filamentIndex = parseInt(idAttr.toString().trim(), 10);
+          if (isNaN(filamentIndex)) filamentIndex = fi + 1;
+          let filamentID = filamentIndex - 1;
+
+          let clamped = false;
+          if (filamentID < 0) {
+            filamentID = 0;
+            clamped = true;
+          }
+          if (filament_types.length > 0 && filamentID >= filament_types.length) {
+            filamentID = Math.min(filamentID, filament_types.length - 1);
+            clamped = true;
+          }
+
+          if (idAttr === String(fi + 1) || clamped) {
+            console.warn(`BambuParser: resolved filament id attr='${idAttr}' -> index=${filamentID} (fallback/clamped)
+`);
+          }
+
+          const type = filament_types[filamentID] || 'Unknown';
+          let brand = filament_vendors[filamentID] || 'Unknown';
+          if (brand.toLowerCase() === 'generic') brand = '';
+          const weight = parseFloat(filament.getAttribute('used_g') || '0');
+          const length = parseFloat(filament.getAttribute('used_m') || '0');
+          const cost = filament_costs[filamentID] ? (filament_costs[filamentID] / 1000) * weight : 0;
+          rawMaterials.push({ type, brand, weight, length, cost });
+        }
+
+        // Combine materials of the same type
+        const combined: Record<string, Material> = {};
+        for (const m of rawMaterials) {
+          if (!combined[m.type]) {
+            combined[m.type] = { ...m };
+          } else {
+            combined[m.type].weight += m.weight;
+            combined[m.type].length += m.length;
+            combined[m.type].cost += m.cost;
           }
         }
-        if (idAttr == null) idAttr = String(fi + 1);
 
-        let filamentIndex = parseInt(idAttr.toString().trim(), 10);
-        if (isNaN(filamentIndex)) filamentIndex = fi + 1;
-        let filamentID = filamentIndex - 1;
+        // Sort by weight descending and take at most top 2
+        const materials = Object.values(combined)
+          .sort((a, b) => b.weight - a.weight)
+          .slice(0, 2);
 
-        let clamped = false;
-        if (filamentID < 0) {
-          filamentID = 0;
-          clamped = true;
-        }
-        if (filament_types.length > 0 && filamentID >= filament_types.length) {
-          filamentID = Math.min(filamentID, filament_types.length - 1);
-          clamped = true;
-        }
-
-        if (idAttr === String(fi + 1) || clamped) {
-          console.warn(`BambuParser: resolved filament id attr='${idAttr}' -> index=${filamentID} (fallback/clamped)
-`);
-        }
-
-        const type = filament_types[filamentID] || 'Unknown';
-        let brand = filament_vendors[filamentID] || 'Unknown';
-        if (brand.toLowerCase() === 'generic') brand = '';
-        const weight = parseFloat(filament.getAttribute('used_g') || '0');
-        const length = parseFloat(filament.getAttribute('used_m') || '0');
-        const cost = filament_costs[filamentID] ? (filament_costs[filamentID] / 1000) * weight : 0;
-        rawMaterials.push({ type, brand, weight, length, cost });
-      }
-
-      // Combine materials of the same type
-      const combined: Record<string, Material> = {};
-      for (const m of rawMaterials) {
-        if (!combined[m.type]) {
-          combined[m.type] = { ...m };
-        } else {
-          combined[m.type].weight += m.weight;
-          combined[m.type].length += m.length;
-          combined[m.type].cost += m.cost;
-        }
-      }
-
-      // Sort by weight descending and take at most top 2
-      const materials = Object.values(combined)
-        .sort((a, b) => b.weight - a.weight)
-        .slice(0, 2);
-
-      const imageFile = findBambuPlateFile(
-        zip,
-        metadataEntries,
-        'thumbnail_file',
-        `Metadata/plate_${plateIndex}.png`,
-        `Metadata/plate_${positionalIndex}.png`,
-      );
-
-      const imageUrl = await extractImage(imageFile, `Part ${positionalIndex}`);
-
-      parts.push({
-        number,
-        name,
-        printingTime,
-        materials,
-        imageUrl,
-      });
-    }
-    return parts;
+        return {
+          number,
+          name,
+          printingTime,
+          materials,
+          imageUrl,
+        };
+      }),
+    );
   } catch (error) {
     console.error('Failed to parse file', error);
     return [];

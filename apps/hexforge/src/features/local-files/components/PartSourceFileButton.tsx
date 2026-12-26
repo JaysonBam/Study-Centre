@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Usb } from 'lucide-react';
 import type { LocalProjectFile } from '@study-centre/contracts/helper';
 import type { Part, Project } from '@/api/projectTypes';
@@ -7,6 +7,10 @@ import { Button } from '@/shared/ui/Button';
 import { useLocalHelper } from '@/features/local-files/context/LocalHelperContext';
 import { findLinkedLocalFile, sourceFileName } from '@/features/local-files/model/sourceFileLink';
 import { getAvailableProjectFiles } from '@/features/local-files/actions/projectLocalFileAvailability';
+import {
+  getExpectedWorkflowFolder,
+  projectExpectsTbc,
+} from '@/features/local-files/actions/projectFolderWorkflow';
 
 export const PartSourceFileButton = ({
   part,
@@ -21,25 +25,32 @@ export const PartSourceFileButton = ({
   const { notify } = useFeedback();
   const [copying, setCopying] = useState(false);
   const [availableFile, setAvailableFile] = useState<LocalProjectFile | null>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const descriptorKey = `${project.id}:${project.priorityNumber}:${project.studentName}:${project.studentNumber}:${getExpectedWorkflowFolder(project)}:${projectExpectsTbc(project)}`;
 
-  const refreshAvailability = useCallback(async () => {
-    if (state !== 'connected' || !part.sourceFilePath) {
-      setAvailableFile(null);
-      return;
-    }
-    try {
-      const files = await getAvailableProjectFiles(project, client, true);
-      const file = findLinkedLocalFile(part.sourceFilePath, files);
-      setAvailableFile(file?.group === 'print_ready' ? file : null);
-    } catch {
-      setAvailableFile(null);
-    }
-  }, [client, part.sourceFilePath, project, state]);
+  const refreshAvailability = useCallback(
+    async (force = false) => {
+      if (state !== 'connected' || !part.sourceFilePath) {
+        setAvailableFile(null);
+        return;
+      }
+      try {
+        const files = await getAvailableProjectFiles(projectRef.current, client, force);
+        const file = findLinkedLocalFile(part.sourceFilePath, files);
+        setAvailableFile(file?.group === 'print_ready' ? file : null);
+      } catch {
+        setAvailableFile(null);
+      }
+    },
+    [client, descriptorKey, part.sourceFilePath, state],
+  );
 
   useEffect(() => {
-    void refreshAvailability();
-    window.addEventListener('focus', refreshAvailability);
-    return () => window.removeEventListener('focus', refreshAvailability);
+    void refreshAvailability(false);
+    const onFocus = () => void refreshAvailability(true);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, [refreshAvailability]);
 
   if (!part.sourceFilePath || !availableFile) return null;
@@ -78,7 +89,7 @@ export const PartSourceFileButton = ({
         message: error instanceof Error ? error.message : 'The linked file could not be copied.',
         tone: 'error',
       });
-      await refreshAvailability();
+      await refreshAvailability(true);
     } finally {
       setCopying(false);
     }
