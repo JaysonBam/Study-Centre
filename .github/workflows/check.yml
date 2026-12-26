@@ -9,19 +9,44 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   applications:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [quality, tests, build]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run check
-      - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser
+      # Checks use the JS packages, not the Electron or Supabase CLI downloads.
+      - run: npm ci --ignore-scripts --prefer-offline --no-audit
+      - run: npm run check:${{ matrix.check }}
+
+  browser:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --workspace apps/bookings --prefer-offline --no-audit
+      # The chromium channel uses the full browser, not the separate headless shell.
+      - run: npx playwright install --with-deps --no-shell chromium
+      # Split individual tests across runners, keeping the configured single worker per runner.
+      - run: npm run test:browser --workspace apps/bookings -- --fully-parallel --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           BOOKINGS_TEST_BROWSER_CHANNEL: chromium
 
@@ -33,8 +58,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run build:helper
-      - run: npm run test:helper
-      - run: npm run package:helper
+      - run: npm ci --workspace packages/contracts --workspace apps/windows-helper --prefer-offline --no-audit
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: npm run build:contracts
+      - run: npm run test --workspace apps/windows-helper
+      # Packaging builds the helper and downloads the configured Electron runtime.
+      - run: npm run package --workspace apps/windows-helper
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
       - run: npm run smoke:helper
