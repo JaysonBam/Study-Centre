@@ -2,7 +2,7 @@ import { subscribeToBookings } from '@/api/bookings';
 import { listScheduleBookings } from '@/api/bookings';
 import { getOperationHours } from '@/api/settings';
 import { listRooms } from '@/api/rooms';
-import React, { useMemo, useEffect, useState, useRef, useCallback } from 'react';
+import React, { useMemo, useEffect, useState, useCallback } from 'react';
 import { format, addMinutes } from 'date-fns';
 import BookingCell from './BookingCell';
 import { getBookingSoftState } from '../model/helpers';
@@ -14,8 +14,6 @@ import { StyledTableContainer, StyledHeaderCell, StyledCornerCell, StyledTimeCel
 interface Room {
   id: string;
   name: string;
-  capacity?: number | null;
-  is_available?: boolean | null;
   dynamic_labels?: string[] | null;
 }
 
@@ -24,15 +22,10 @@ interface Booking {
   room_id: string;
   start_time: string; // ISO
   end_time: string; // ISO
-  title?: string;
-  color?: string;
   booked_by?: string;
-  course_id?: number | null;
   course_name?: string | null;
   course?: { id: number; name: string; color_hex?: string } | null;
   state?: 'Active' | 'Reserved' | 'Ended' | undefined;
-  booking_day?: string;
-  bulk_booking_id?: string | null;
   borrowed_items?: string[];
 }
 
@@ -75,16 +68,11 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
   );
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const bookingsRef = useRef<Booking[]>([]);
   const [hoveredCell, setHoveredCell] = useState<{ roomId: string | null; timeSlotIso: string | null }>({
     roomId: null,
     timeSlotIso: null,
   });
   const { currentTime } = useNow();
-
-  useEffect(() => {
-    bookingsRef.current = bookings;
-  }, [bookings]);
 
   useEffect(() => {
     const load = async () => {
@@ -99,8 +87,6 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
             .map((r) => ({
               id: String(r.id),
               name: r.name,
-              capacity: r.capacity,
-              is_available: r.is_available,
               dynamic_labels: r.dynamic_labels,
             }));
 
@@ -113,7 +99,6 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
             .map((x) => x.room);
           const otherRooms = fetched
             .filter((r) => !roomRegex.test(r.name))
-            .slice()
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
           setRooms([...numericRooms, ...otherRooms]);
         }
@@ -127,7 +112,6 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
         }
       } catch (err) {
         showToast('Error', 'Failed to load grid configuration', 'error');
-      } finally {
       }
     };
 
@@ -158,12 +142,9 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
               start_time: startIso,
               end_time: endIso,
               booked_by: b.booked_by,
-              course_id: b.course_id ?? null,
               course_name: b.course_name ?? null,
               course: b.courses ?? null,
               state: b.state,
-              booking_day: b.booking_day,
-              bulk_booking_id: b.bulk_booking_id,
               borrowed_items: b.borrowed_items ?? [],
             } as Booking;
           });
@@ -384,5 +365,3 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
     </StyledTableContainer>
   );
 };
-
-export default BookingGrid;

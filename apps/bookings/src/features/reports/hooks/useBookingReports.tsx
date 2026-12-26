@@ -85,7 +85,6 @@ export function useBookingReports() {
 
       if (bookings.length === 0) {
         showMessage('No bookings found for the selected month.', 'error');
-        setLoading(false);
         return;
       }
 

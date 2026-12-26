@@ -4,7 +4,7 @@ import { apiResult } from './_internal/result';
 export const getTestingClock = () =>
   apiResult(supabase.from('settings').select('value').eq('key', 'testing_clock').maybeSingle());
 
-export const saveTestingClock = (record: Record<string, unknown>) =>
+export const saveSetting = (record: Record<string, unknown>) =>
   apiResult(supabase.from('settings').upsert(record));
 
 export const getOperationHours = () =>
@@ -18,9 +18,3 @@ export const getSaturdayHours = () =>
 
 export const getRequiredTestingClock = () =>
   apiResult(supabase.from('settings').select('value').eq('key', 'testing_clock').single());
-
-export const saveOperationHours = (record: Record<string, unknown>) =>
-  apiResult(supabase.from('settings').upsert(record));
-
-export const saveSaturdayHours = (record: Record<string, unknown>) =>
-  apiResult(supabase.from('settings').upsert(record));

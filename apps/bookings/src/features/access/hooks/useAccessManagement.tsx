@@ -1,10 +1,4 @@
-import {
-  listProfiles,
-  setAccessExpiry,
-  updateProfilePermission,
-  deleteProfile,
-  addProfileAccess,
-} from '@/api/profiles';
+import { listProfiles, setAccessExpiry, updateProfile, deleteProfile } from '@/api/profiles';
 import {
   Box,
   Typography,
@@ -218,7 +212,7 @@ export function useAccessManagement() {
     try {
       setProfiles((prev) => prev.map((p) => (p.email === email ? { ...p, [field]: !currentValue } : p)));
 
-      const { error } = await updateProfilePermission(email, { [field]: !currentValue });
+      const { error } = await updateProfile(email, { [field]: !currentValue });
 
       if (error) throw error;
     } catch (error) {
@@ -251,7 +245,7 @@ export function useAccessManagement() {
     setAdding(true);
 
     try {
-      const { error } = await addProfileAccess({
+      const { error } = await setAccessExpiry({
         target_email: newEmail,
         duration_hours: newDuration === 'never' ? null : Number(newDuration),
         add_user: true,

@@ -12,11 +12,8 @@ interface BookingCellProps {
     room_id: string;
     start_time: string;
     end_time: string;
-    title?: string;
-    color?: string;
     state?: 'Active' | 'Reserved' | 'Ended';
     booked_by?: string;
-    course_id?: number | null;
     course_name?: string | null;
     course?: {
       id: number;
@@ -24,7 +21,6 @@ interface BookingCellProps {
       color_hex?: string | null;
     } | null;
     borrowed_items?: string[];
-    booking_day?: string;
   } | null;
   roomId: string;
   timeSlot: Date;
@@ -136,7 +132,7 @@ export const BookingCell: React.FC<BookingCellProps> = ({
   const durationMinutes = Math.max(30, Math.round((end.getTime() - start.getTime()) / 60000));
   const rowSpan = Math.max(1, Math.floor(durationMinutes / 30));
 
-  const bgColor = booking.course?.color_hex ?? booking.color ?? '#64748b'; // slate-500 fallback
+  const bgColor = booking.course?.color_hex ?? '#64748b'; // slate-500 fallback
 
   const getTextColor = (hex: string) => {
     try {

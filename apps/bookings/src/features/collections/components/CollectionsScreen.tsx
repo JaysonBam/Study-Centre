@@ -211,7 +211,6 @@ export default function CollectionsPage() {
             <Stack spacing={4}>
               <BoardSection
                 title="At help desk"
-                count={helpDeskItems.length}
                 tone="success"
                 items={helpDeskItems}
                 emailingCodes={emailingCodes}
@@ -220,7 +219,6 @@ export default function CollectionsPage() {
               />
               <BoardSection
                 title="Partially ready"
-                count={partiallyReadyItems.length}
                 tone="primary"
                 items={partiallyReadyItems}
                 emailingCodes={emailingCodes}

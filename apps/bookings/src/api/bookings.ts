@@ -25,9 +25,6 @@ export const listConflictSlots = (bookingDay: string) =>
     supabase.from('bookings').select('id, room_id, start_time, end_time').eq('booking_day', bookingDay),
   );
 
-export const endBookingGroup = (bulkBookingId: string, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId));
-
 export const createBookings = (records: Record<string, unknown> | Record<string, unknown>[]) =>
   apiResult(supabase.from('bookings').insert(records));
 
@@ -66,9 +63,6 @@ export const deleteBooking = (id: string | number) =>
 
 export const updateBooking = (id: string | number, updates: Record<string, unknown>) =>
   apiResult(supabase.from('bookings').update(updates).eq('id', id));
-
-export const createBooking = (records: Record<string, unknown> | Record<string, unknown>[]) =>
-  apiResult(supabase.from('bookings').insert(records));
 
 export const saveBookingWithReclaim = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('save_booking_with_reclaim', parameters));

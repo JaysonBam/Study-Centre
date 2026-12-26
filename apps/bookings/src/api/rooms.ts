@@ -14,9 +14,6 @@ export const listBookableRooms = () =>
 export const listRoomMaintenance = () =>
   apiResult(supabase.from('rooms').select('id, name, dynamic_labels').order('name'));
 
-export const updateRoomLabels = (id: string | number, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('rooms').update(updates).eq('id', id));
-
 export const listRoomNames = () => apiResult(supabase.from('rooms').select('id, name'));
 
 export const deleteRooms = (id: readonly (string | number)[]) =>

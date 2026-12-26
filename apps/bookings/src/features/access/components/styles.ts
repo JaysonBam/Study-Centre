@@ -7,26 +7,6 @@ export const styles = (theme: Theme) => ({
       padding: theme.spacing(2),
     },
   },
-  header: {
-    marginBottom: theme.spacing(4),
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    [theme.breakpoints.down('sm')]: {
-      flexDirection: 'column',
-      alignItems: 'flex-start',
-      gap: theme.spacing(2),
-      marginBottom: theme.spacing(2),
-    },
-  },
-  title: {
-    fontWeight: 700,
-    color: theme.palette.text.primary,
-  },
-  subtitle: {
-    color: theme.palette.text.secondary,
-    marginTop: theme.spacing(1),
-  },
   tableContainer: {
     marginTop: theme.spacing(3),
     borderRadius: theme.shape.borderRadius,
@@ -35,17 +15,6 @@ export const styles = (theme: Theme) => ({
     [theme.breakpoints.down('sm')]: {
       marginTop: theme.spacing(2),
     },
-  },
-  bgOverlay: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 0,
-    opacity: 0.5,
-    background:
-      'radial-gradient(circle at 15% 50%, rgba(255, 255, 255, 0.08), transparent 25%), radial-gradient(circle at 85% 30%, rgba(255, 255, 255, 0.08), transparent 25%)',
   },
   userCell: {
     display: 'flex',

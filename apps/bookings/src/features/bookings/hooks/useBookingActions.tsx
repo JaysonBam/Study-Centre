@@ -7,7 +7,6 @@ import {
   endEarlierBookings,
   deleteBooking,
   updateBooking,
-  createBooking,
   deleteBookingGroup,
   saveBookingWithReclaim,
   extendBooking,
@@ -16,7 +15,7 @@ import {
 import { useMemo } from 'react';
 import { format, parseISO, addMinutes, eachDayOfInterval, differenceInMinutes, isSameDay } from 'date-fns';
 import { getRoomAvailability, isReclaimableReservation } from '../model/roomRecommendations';
-import timeLib from '@/shared/lib/time';
+import { getTime } from '@/shared/lib/time';
 import {
   displayBookingDate,
   validateSchedule,
@@ -434,7 +433,7 @@ export function useBookingActions(
       const extendedEnd = addMinutes(end, extensionMins);
 
       if (state === 'Ended' && extensionMins === 0) {
-        const now = await timeLib.getTime();
+        const now = await getTime();
         const m = now.getMinutes();
         const roundedM = Math.round(m / 30) * 30;
         now.setMinutes(roundedM);
@@ -463,8 +462,7 @@ export function useBookingActions(
       }
 
       const booking_day = startDate;
-      const reclaimNow =
-        bookingsToDelete.length > 0 ? format(await timeLib.getTime(), 'yyyy-MM-dd HH:mm:ss') : null;
+      const reclaimNow = bookingsToDelete.length > 0 ? format(await getTime(), 'yyyy-MM-dd HH:mm:ss') : null;
 
       const basePayload: any = {
         room_id: parseInt(roomId, 10),
@@ -505,7 +503,7 @@ export function useBookingActions(
           });
           if (extendError) throw extendError;
 
-          const exactNow = await timeLib.getTime();
+          const exactNow = await getTime();
           const bEnd = end;
           await logEvent('state_change', {
             type: 'extended',
@@ -552,7 +550,7 @@ export function useBookingActions(
           }
 
           if (state !== prefill.booking.state) {
-            const exactNow = await timeLib.getTime();
+            const exactNow = await getTime();
             let timeDiff = 0;
             let targetState: 'reserved_to_active' | 'active_to_ended' | null = null;
 
@@ -602,7 +600,7 @@ export function useBookingActions(
             end_time: format(end, 'HH:mm:ss'),
             state,
           };
-          const { error } = await createBooking(payload);
+          const { error } = await createBookings(payload);
           if (error) throw error;
         }
 
@@ -623,7 +621,7 @@ export function useBookingActions(
         const { data: autoEndedBookings } = await findEarlierBookings(startStr, startDate, roomId);
 
         if (autoEndedBookings && autoEndedBookings.length > 0) {
-          const exactNow = await timeLib.getTime();
+          const exactNow = await getTime();
           for (const b of autoEndedBookings) {
             const bEnd = parseISO(`${startDate}T${b.end_time}`);
             const diffMins = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;

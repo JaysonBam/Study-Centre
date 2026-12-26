@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import timeLib from '@/shared/lib/time';
+import { getTime } from '@/shared/lib/time';
 
 interface NowContextType {
   currentTime: Date;
@@ -12,7 +12,7 @@ export const NowProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     const tick = async () => {
-      const time = await timeLib.getTime();
+      const time = await getTime();
       setCurrentTime(time);
     };
     tick(); // initial

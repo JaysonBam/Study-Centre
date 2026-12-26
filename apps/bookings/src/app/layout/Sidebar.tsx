@@ -27,7 +27,6 @@ import LogoutIcon from '@mui/icons-material/Logout';
 import Brightness4Icon from '@mui/icons-material/Brightness4';
 import Brightness7Icon from '@mui/icons-material/Brightness7';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useLayout } from '@/shared/context/LayoutContext';
 import { useColorMode } from '@/shared/context/ThemeContext';
 
 type User = {
@@ -43,24 +42,14 @@ type Props = {
   drawerWidth?: number;
   currentUser?: User;
   onToggle: () => void;
-  onSignOut?: () => void;
+  onSignOut: () => void;
 };
 
 export default function Sidebar({ open, drawerWidth = 280, currentUser, onToggle, onSignOut }: Props) {
-  const layout = useLayout();
-  const finalOpen = open === undefined ? layout.open : open;
-  const finalDrawerWidth = drawerWidth === undefined ? layout.drawerWidth : drawerWidth;
-  const finalOnToggle = onToggle ?? layout.onToggle;
-
   const location = useLocation();
   const navigate = useNavigate();
   const theme = useTheme();
   const { toggleColorMode } = useColorMode();
-
-  const handleLogout = () => {
-    if (onSignOut) return onSignOut();
-    navigate('/login');
-  };
 
   const menuItems = [
     { label: 'Bookings', path: '/bookings', icon: <CalendarMonthIcon /> },
@@ -147,7 +136,7 @@ export default function Sidebar({ open, drawerWidth = 280, currentUser, onToggle
 
       <List>
         <ListItem disablePadding sx={{ display: 'block' }}>
-          <ListItemButton onClick={handleLogout} sx={{ px: 2.5 }}>
+          <ListItemButton onClick={onSignOut} sx={{ px: 2.5 }}>
             <ListItemIcon sx={{ minWidth: 0, mr: 3 }}>
               <LogoutIcon color="error" />
             </ListItemIcon>
@@ -161,14 +150,14 @@ export default function Sidebar({ open, drawerWidth = 280, currentUser, onToggle
   return (
     <SwipeableDrawer
       anchor="left"
-      open={finalOpen}
-      onClose={finalOnToggle}
-      onOpen={finalOnToggle}
+      open={open}
+      onClose={onToggle}
+      onOpen={onToggle}
       disableDiscovery={false}
       swipeAreaWidth={20}
       PaperProps={{
         sx: {
-          width: finalDrawerWidth,
+          width: drawerWidth,
           maxWidth: '100%',
           height: '100%',
           overflowX: 'hidden',

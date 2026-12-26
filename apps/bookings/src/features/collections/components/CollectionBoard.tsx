@@ -26,7 +26,6 @@ import {
 
 export function BoardSection({
   title,
-  count,
   tone,
   items,
   emailingCodes,
@@ -35,7 +34,6 @@ export function BoardSection({
   onRelease,
 }: {
   title: string;
-  count: number;
   tone: 'success' | 'primary';
   items: HexForgeCollectionBoardItem[];
   emailingCodes: string[];
@@ -57,7 +55,7 @@ export function BoardSection({
             <Typography id={`${tone}-collection-section`} variant="h5" fontWeight={900}>
               {title}
             </Typography>
-            <Chip label={count} color={tone} size="small" />
+            <Chip label={items.length} color={tone} size="small" />
           </Stack>
         </Box>
       </Stack>

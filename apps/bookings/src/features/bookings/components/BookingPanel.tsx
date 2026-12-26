@@ -325,7 +325,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
                     }}
                     helperText={errors.startDate}
                     error={!!errors.startDate}
-                    InputLabelProps={{ shrink: true }}
                   />
                 </Grid>
                 <Grid item xs={12} sm={6}>

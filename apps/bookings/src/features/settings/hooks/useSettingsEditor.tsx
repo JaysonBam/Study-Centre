@@ -2,9 +2,7 @@ import {
   getRequiredOperationHours,
   getSaturdayHours,
   getRequiredTestingClock,
-  saveOperationHours,
-  saveSaturdayHours,
-  saveTestingClock,
+  saveSetting,
 } from '@/api/settings';
 import { listCourses, deleteCourses, updateCourse, createCourses } from '@/api/courses';
 import { listRooms, deleteRooms, updateRoom, createRooms } from '@/api/rooms';
@@ -328,15 +326,15 @@ export function useSettingsEditor() {
       }
 
       const hoursPayload = { start: opStart, end: opEnd };
-      const { error: hoursError } = await saveOperationHours({ key: 'operation_hours', value: hoursPayload });
+      const { error: hoursError } = await saveSetting({ key: 'operation_hours', value: hoursPayload });
       if (hoursError) throw hoursError;
 
       const satPayload = { enabled: satEnabled, start: satStart, end: satEnd };
-      const { error: satError } = await saveSaturdayHours({ key: 'saturday_hours', value: satPayload });
+      const { error: satError } = await saveSetting({ key: 'saturday_hours', value: satPayload });
       if (satError) throw satError;
 
       const testingPayload = { enabled: testingEnabled, date: testingDate, time: testingTime };
-      const { error: testingError } = await saveTestingClock({ key: 'testing_clock', value: testingPayload });
+      const { error: testingError } = await saveSetting({ key: 'testing_clock', value: testingPayload });
       if (testingError) throw testingError;
 
       await Promise.all([fetchRooms(), fetchCourses()]);
