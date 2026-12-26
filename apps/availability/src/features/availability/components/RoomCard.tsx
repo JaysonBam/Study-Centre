@@ -16,7 +16,7 @@ interface RoomCardProps {
 export function RoomCard({ title, subtitle, icon, counts, totalCapacity, className = '' }: RoomCardProps) {
   const availableCount = calculateTotalAvailable(counts);
   const status = getTrafficLight(availableCount, totalCapacity);
-  const percentage = Math.min(100, (availableCount / totalCapacity) * 100);
+  const percentage = totalCapacity > 0 ? Math.min(100, (availableCount / totalCapacity) * 100) : 0;
 
   const activeStyle = CARD_VARIANTS[status as keyof typeof CARD_VARIANTS];
   const durationOrder = ['120', '90', '60', '30'];
@@ -24,7 +24,6 @@ export function RoomCard({ title, subtitle, icon, counts, totalCapacity, classNa
   return (
     <div className={STYLES.roomCard.container(activeStyle, className)}>
       <div className={STYLES.roomCard.innerContent}>
-        {/* Top Row: Title (Left) & Subtitle (Right) */}
         <div className={STYLES.roomCard.iconTitleRow}>
           <div className="flex items-center gap-2 lg:gap-4">
             {icon}
@@ -38,9 +37,7 @@ export function RoomCard({ title, subtitle, icon, counts, totalCapacity, classNa
           </div>
         </div>
 
-        {/* Bottom Row: Breakdown (Left) & Total (Right) */}
         <div className={STYLES.roomCard.breakdownRow}>
-          {/* Breakdown List */}
           <div className="space-y-0.5 pt-1 lg:space-y-1">
             {availableCount > 0 ? (
               durationOrder.map((durationKey) => {
@@ -60,7 +57,6 @@ export function RoomCard({ title, subtitle, icon, counts, totalCapacity, classNa
             )}
           </div>
 
-          {/* Total Count */}
           <div className="text-right pl-4 lg:pl-8">
             <span className={STYLES.roomCard.totalCount(activeStyle)}>{availableCount}</span>
             <span className={STYLES.roomCard.totalLabel(activeStyle)}>/ {totalCapacity}</span>
@@ -68,7 +64,6 @@ export function RoomCard({ title, subtitle, icon, counts, totalCapacity, classNa
         </div>
       </div>
 
-      {/* Progress Bar */}
       <div className="absolute bottom-0 left-0 w-full h-1 lg:h-3 bg-black/5">
         <div className={STYLES.roomCard.progressBar(activeStyle)} style={{ width: `${percentage}%` }} />
       </div>

@@ -37,7 +37,6 @@ interface AfterHoursScreenProps {
 }
 
 export function AfterHoursScreen({ operationHours, saturdayHours }: AfterHoursScreenProps) {
-  // Safe access with defaults
   const opStart = operationHours?.start || '07:00';
   const opEnd = operationHours?.end || '18:00';
   const numSaturdayHours = saturdayHours || { start: '08:00', end: '12:00', enabled: false };

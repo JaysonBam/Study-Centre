@@ -11,7 +11,6 @@ export function useAvailability() {
   const [isLiveMode, setIsLiveMode] = useState(false);
   const [isAfterHours, setIsAfterHours] = useState(false);
 
-  // Navigation State
   const [currentSlotIndex, setCurrentSlotIndex] = useState<number>(-1);
 
   const fetchData = async () => {
@@ -39,8 +38,6 @@ export function useAvailability() {
         if (responseData.saturday_hours?.enabled) {
           const { start, end } = responseData.saturday_hours;
           isOpen = nowTime >= start && nowTime < end;
-        } else {
-          isOpen = false;
         }
       }
       // 3. Weekdays: Check Operation Hours
@@ -80,7 +77,6 @@ export function useAvailability() {
     }
   };
 
-  // Initial Fetch
   useEffect(() => {
     fetchData();
   }, []);
@@ -88,7 +84,6 @@ export function useAvailability() {
   // Keyboard Polling Toggle (Ctrl + L)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Check for Control + L (case insensitive)
       if (e.ctrlKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
         setIsLiveMode((prev) => !prev);
@@ -98,11 +93,9 @@ export function useAvailability() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  // Live Mode Polling (Every 5s)
   useEffect(() => {
     if (!isLiveMode) return;
 
-    // Refresh immediately on toggle
     fetchData();
 
     const interval = setInterval(() => {
@@ -112,7 +105,6 @@ export function useAvailability() {
     return () => clearInterval(interval);
   }, [isLiveMode]);
 
-  // Handlers
   const handleNext = () => {
     if (data && currentSlotIndex < data.grid.length - 1) {
       setCurrentSlotIndex((prev) => prev + 1);
@@ -125,10 +117,8 @@ export function useAvailability() {
     }
   };
 
-  // Derived state for the currently displayed slot
   const currentSlot = data?.grid?.[currentSlotIndex];
 
-  // Determine if nav buttons should be disabled
   const isPrevDisabled = currentSlotIndex <= 0;
   const isNextDisabled = !data || !data.grid || currentSlotIndex >= data.grid.length - 1;
 

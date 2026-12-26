@@ -8,8 +8,6 @@ type HexForgeProfile = {
 type SupabaseError = {
   code?: string;
   message?: string;
-  details?: string;
-  hint?: string;
 };
 
 const corsHeaders = {

@@ -9,7 +9,6 @@ create table public.vendors (
 
 alter table public.vendors enable row level security;
 
--- Add appropriate RLS policies here
 -- Allow any authenticated user full CRUD on vendors
 CREATE POLICY allow_authenticated_full_access_vendors
   ON public.vendors

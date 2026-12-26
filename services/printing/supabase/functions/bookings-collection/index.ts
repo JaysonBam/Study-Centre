@@ -1,8 +1,5 @@
 type SupabaseError = {
-  code?: string;
   message?: string;
-  details?: string;
-  hint?: string;
 };
 
 type BookingsProfile = {
@@ -17,8 +14,6 @@ type ProjectRow = {
   studentName: string;
   studentNumber: string;
   email: string | null;
-  course: string | null;
-  lecturer: string | null;
   state: string;
   printLabel: string | null;
   receiptNumber: string | null;
@@ -72,7 +67,6 @@ type TransitionResult = {
 type StoredEmailTemplate = {
   subject?: unknown;
   htmlBody?: unknown;
-  includeSignature?: unknown;
 };
 
 const completedStatuses = new Set(['PRINTED', 'POST_PROCESSING', 'COLLECTED']);
@@ -195,8 +189,6 @@ const projectSelect = [
   '"studentName"',
   '"studentNumber"',
   'email',
-  'course',
-  'lecturer',
   'state',
   '"printLabel"',
   '"receiptNumber"',
@@ -590,12 +582,10 @@ const prepareEmail = async (request: Request) => {
     ? {
         subject: 'MISC 3D Printing Collection - Project #{{project_number}}',
         htmlBody: '<p>Good day <span data-email-token="student_name"></span>,</p><p>Your print is ready for collection.</p><p>Please remember to bring a copy of your payment slip or receipt to collect your print.</p><p>View your print overview and status: <span data-email-token="project_link" data-label="View your print"></span></p>',
-        includeSignature: true
       }
     : {
         subject: 'MISC 3D Printing Collection - Project #{{project_number}}',
         htmlBody: '<p>Good day <span data-email-token="student_name"></span>,</p><p>Your print is ready for collection.</p><p>View your print overview and status: <span data-email-token="project_link" data-label="View your print"></span></p>',
-        includeSignature: true
       };
   const subjectTemplate = typeof storedTemplate?.subject === 'string' && storedTemplate.subject.trim() ? storedTemplate.subject : fallback.subject;
   const bodyTemplate = typeof storedTemplate?.htmlBody === 'string' && storedTemplate.htmlBody.trim() ? storedTemplate.htmlBody : fallback.htmlBody;

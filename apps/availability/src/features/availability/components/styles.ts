@@ -4,7 +4,6 @@ export const CARD_VARIANTS = {
     border: 'border-emerald-100',
     textMain: 'text-emerald-900',
     textSub: 'text-emerald-700',
-    iconBg: 'bg-white text-emerald-600',
     bar: 'bg-emerald-500',
   },
   low: {
@@ -12,7 +11,6 @@ export const CARD_VARIANTS = {
     border: 'border-orange-100',
     textMain: 'text-orange-900',
     textSub: 'text-orange-800',
-    iconBg: 'bg-white text-orange-600',
     bar: 'bg-orange-500',
   },
   critical: {
@@ -20,7 +18,6 @@ export const CARD_VARIANTS = {
     border: 'border-red-100',
     textMain: 'text-red-900',
     textSub: 'text-red-800',
-    iconBg: 'bg-white text-red-600',
     bar: 'bg-red-500',
   },
   full: {
@@ -28,7 +25,6 @@ export const CARD_VARIANTS = {
     border: 'border-slate-200',
     textMain: 'text-slate-500',
     textSub: 'text-slate-400',
-    iconBg: 'bg-white text-slate-400',
     bar: 'bg-slate-300',
   },
 };
@@ -36,7 +32,6 @@ export const CARD_VARIANTS = {
 type CardStyle = (typeof CARD_VARIANTS)[keyof typeof CARD_VARIANTS];
 
 export const STYLES = {
-  // Layout
   pageContainer:
     'min-h-screen lg:h-screen bg-slate-50 font-sans text-slate-900 flex flex-col overflow-x-hidden',
   mainContent: 'flex-1 w-full p-1 lg:p-4 flex flex-col lg:h-full lg:overflow-hidden',
@@ -45,7 +40,6 @@ export const STYLES = {
       'space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:grid-rows-2 lg:gap-6 lg:h-full lg:min-h-0',
   },
 
-  // Header
   header: {
     container:
       'bg-white shrink-0 z-20 border-b border-slate-200 shadow-sm relative transition-all duration-300',
@@ -65,7 +59,6 @@ export const STYLES = {
       'flex items-center gap-2 px-3 py-1 bg-emerald-100 text-emerald-600 rounded-full animate-pulse border border-emerald-200',
   },
 
-  // Mobile Nav
   mobileNav: {
     container:
       'lg:hidden w-full bg-white rounded-2xl shadow-sm border border-slate-200 p-2 flex items-center justify-between mb-4 shrink-0',
@@ -73,7 +66,6 @@ export const STYLES = {
       `p-3 rounded-xl transition-colors ${disabled ? 'text-slate-300 cursor-not-allowed' : 'text-slate-600 hover:bg-slate-100 active:bg-slate-200'}`,
   },
 
-  // Room Card
   roomCard: {
     container: (activeStyle: CardStyle, className: string) =>
       `relative overflow-hidden rounded-xl lg:rounded-3xl border ${activeStyle.border} ${activeStyle.bg} shadow-sm transition-all duration-300 flex flex-col justify-between ${className}`,
@@ -93,7 +85,6 @@ export const STYLES = {
     progressBar: (activeStyle: CardStyle) => `h-full ${activeStyle.bar} transition-all duration-500`,
   },
 
-  // QR Card
   qrCard: {
     container:
       'hidden lg:flex bg-white rounded-3xl border border-slate-200 shadow-sm p-4 flex-row items-center justify-center gap-6 xl:gap-10 relative overflow-hidden',
@@ -104,7 +95,6 @@ export const STYLES = {
     subtitle: 'text-xl xl:text-3xl text-slate-500 font-medium leading-snug',
   },
 
-  // Help Modal
   help: {
     fab: 'lg:hidden fixed bottom-6 right-6 z-50',
     fabButton:
@@ -123,7 +113,6 @@ export const STYLES = {
     tag: 'text-xs bg-slate-100 px-2 py-1 rounded text-slate-600 font-medium border border-slate-200',
   },
 
-  // Status
   loading: 'min-h-screen bg-slate-50 flex flex-col items-center justify-center text-slate-400',
   error: 'min-h-screen bg-slate-50 flex flex-col items-center justify-center text-rose-500 p-6 text-center',
 };

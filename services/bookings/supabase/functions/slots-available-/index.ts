@@ -7,7 +7,6 @@ const corsHeaders = {
 };
 
 Deno.serve(async (req) => {
-  // 0. Handle CORS Preflight
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
@@ -18,7 +17,6 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
     );
 
-    // 1. Parse Date
     const url = new URL(req.url);
     let date = url.searchParams.get("date");
 
@@ -41,7 +39,6 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 2. Definitions
     const mins = [2, 4, 6];
     const labelMap: Record<string, string> = {
       "2": "open room",
@@ -57,7 +54,6 @@ Deno.serve(async (req) => {
 
     if (settingsRes.error) throw settingsRes.error;
 
-    // Defaults
     let operation_hours = { start: "07:00", end: "18:00" };
     let saturday_hours = { enabled: false, start: "08:00", end: "12:00" };
 
@@ -78,7 +74,6 @@ Deno.serve(async (req) => {
       }
     });
 
-    // 4. Determine applicable hours
     const dayOfWeek = new Date(date + "T00:00:00").getDay(); // 0=Sun, 6=Sat
 
     if (dayOfWeek === 6) {
@@ -97,7 +92,6 @@ Deno.serve(async (req) => {
       };
     }
 
-    // Helpers
     const toMinutes = (t: string) => {
       const [h, m] = t.split(":").map(Number);
       return h * 60 + m;
@@ -116,7 +110,6 @@ Deno.serve(async (req) => {
       throw new Error("Invalid operation hours");
     }
 
-    // 5. Fetch Rooms
     const roomsRes = await supabase
       .from("rooms")
       .select("id, min_people")
@@ -141,7 +134,6 @@ Deno.serve(async (req) => {
     const totals: Record<string, number> = {};
     Object.entries(roomsByType).forEach(([label, ids]) => (totals[label] = ids.length));
 
-    // 6. Fetch Bookings (ADDED: state column)
     const bookingsRes = await supabase
       .from("bookings")
       .select("room_id, start_time, end_time, state")
@@ -150,7 +142,6 @@ Deno.serve(async (req) => {
 
     if (bookingsRes.error) throw bookingsRes.error;
 
-    // ADDED: Track state in the blocked ranges map
     const blockedRanges: Record<number, { start: number; end: number; state: string }[]> = {};
 
     bookingsRes.data.forEach((b: any) => {
@@ -162,7 +153,6 @@ Deno.serve(async (req) => {
       });
     });
 
-    // NEW LOGIC: Instead of a simple boolean, return the slot's specific status
     const getSlotStatus = (roomId: number, s: number, e: number) => {
       if (s < startOfDay || e > endOfDay) return "Blocked";
       
@@ -175,7 +165,6 @@ Deno.serve(async (req) => {
       return "Ended";
     };
 
-    // 7. Build Grid
     const grid = [];
 
     for (let t = startOfDay; t < endOfDay; t += 30) {
@@ -195,7 +184,6 @@ Deno.serve(async (req) => {
         const currentStatus = getSlotStatus(roomId, t, t + 30);
 
         if (currentStatus === "Free") {
-          // Standard Counting Logic
           free = 30;
           if (getSlotStatus(roomId, t + 30, t + 60) === "Free") {
             free = 60;
@@ -207,7 +195,6 @@ Deno.serve(async (req) => {
             }
           }
         } else if (currentStatus === "Ended") {
-          // PEEK AHEAD LOGIC
           // The current slot is transparent. Count availability starting from the NEXT slot.
           if (getSlotStatus(roomId, t + 30, t + 60) === "Free") {
             free = 30; 

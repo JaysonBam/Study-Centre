@@ -44,7 +44,7 @@ The frontend treats Sunday as closed and Saturday according to `enabled`. During
 | `src/pages/availability/AvailabilityPage.tsx` | Route-level composition of availability UI. |
 | `src/features/availability/hooks/useAvailability.ts` | Fetch lifecycle, current slot, hours checks, refresh and live mode. |
 | `src/api/availability.ts` | Public availability operation. |
-| `src/api/_internal/supabase.ts` | Public Supabase client; development uses the page origin. |
+| `src/api/_internal/supabase.ts` | Public function request; development uses the page origin. |
 | `vite.config.ts` | Development `/functions` proxy. |
 | `src/api/types.ts` | Backend response types. |
 | `src/features/availability/model/time.ts` | Time formatting, count sum, color thresholds and duration labels. |
@@ -69,6 +69,5 @@ The frontend treats Sunday as closed and Saturday according to `enabled`. During
 - Group-size labels, help rules and duration labels are hard-coded. Changing backend room categories or booking policy alone will not update them.
 - Date selection uses UTC but hours use the device's local timezone. There is no date picker or server-synchronized clock.
 - `Ctrl+L` can be intercepted by the browser's address-bar shortcut. Confirm it reaches the page on the actual display device; live mode is not persisted after reload.
-- Zero room capacity can produce an undefined progress percentage (`0 / 0`), although the count and zero-availability color still render. Include an empty category in UI verification.
 
 See [development](development.md) for change locations and verification, and [maintenance](maintenance.md) for incident handling.

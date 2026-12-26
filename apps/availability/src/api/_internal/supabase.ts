@@ -1,15 +1,26 @@
-import { createClient } from '@supabase/supabase-js';
+import type { AvailabilityData } from '../types';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const baseUrl = import.meta.env.DEV ? window.location.origin : import.meta.env.VITE_SUPABASE_URL;
+const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  // Warn but don't crash immediately, as we may want to handle this in UI
-  console.warn('Supabase credentials missing. Check .env file.');
+export async function getAvailability(date: string): Promise<AvailabilityData> {
+  if (!baseUrl || !anonKey) throw new Error('Supabase credentials missing.');
+
+  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/functions/v1/slots-available-`, {
+    method: 'POST',
+    headers: {
+      apikey: anonKey,
+      Authorization: `Bearer ${anonKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ date }),
+  }).catch(() => {
+    throw new Error('Failed to send a request to the Edge Function');
+  });
+
+  if (response.headers.get('x-relay-error') === 'true') {
+    throw new Error('Relay Error invoking the Edge Function');
+  }
+  if (!response.ok) throw new Error('Edge Function returned a non-2xx status code');
+  return response.json();
 }
-
-// In development, use the current window location to respect network access (e.g. 192.168.x.x)
-const isDev = import.meta.env.DEV;
-const clientUrl = isDev ? window.location.origin : supabaseUrl || '';
-
-export const supabase = createClient(clientUrl, supabaseAnonKey || '');
