@@ -4,5 +4,3 @@ export const normalizeModuleCode = (value: string): string | null => {
   const match = value.trim().match(MODULE_CODE_INPUT_PATTERN);
   return match ? `${match[1].toUpperCase()} ${match[2]}` : null;
 };
-
-export const isValidModuleCode = (value: string): boolean => normalizeModuleCode(value) !== null;

@@ -92,5 +92,3 @@ form.addEventListener('submit', async (event) => {
 void load().catch((error) =>
   setStatus(error instanceof Error ? error.message : 'Settings could not be loaded.', 'error'),
 );
-
-export {};

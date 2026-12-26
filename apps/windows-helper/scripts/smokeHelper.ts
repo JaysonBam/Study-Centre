@@ -111,7 +111,6 @@ try {
   const folderName = String(created.folderName);
   const projectKey = String(created.projectKey);
   const folderPath = path.join(workflowFolders.to_be_printed, folderName);
-  await mkdir(folderPath, { recursive: true });
   await Promise.all([
     writeFile(path.join(folderPath, 'model.stl'), 'solid smoke\nendsolid smoke\n'),
     writeFile(path.join(folderPath, 'print.gcode'), '; smoke gcode\n'),

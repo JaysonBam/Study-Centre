@@ -83,7 +83,6 @@ const normalizeConfig = (value: unknown): HelperConfig => {
 
   return {
     ...defaults,
-    schemaVersion: 2,
     workflowFolders: Object.fromEntries(
       WORKFLOW_FOLDER_KEYS.map((key) => {
         const configured = input.workflowFolders?.[key];

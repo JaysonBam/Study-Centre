@@ -12,7 +12,6 @@ async function getPartName(UfpGlobalFile: JSZip.JSZipObject): Promise<string> {
         let name = obj.name || 'Unknown Object';
         // Remove suffix like (1), (2) first, e.g., "file.stl(1)" -> "file.stl"
         name = name.replace(/\(\d+\)$/, '').trim();
-        // Remove file extension if present
         name = name.replace(/\.(stl|obj|3mf)$/i, '');
 
         nameCounts[name] = (nameCounts[name] || 0) + 1;
@@ -52,7 +51,6 @@ export async function parseUltimaker(zip: JSZip, startPartNumber: number): Promi
 
     let printingTime = 0;
     if (modelFile) {
-      // Read first 20KB as text to find header
       const content = await modelFile.async('string');
       const header = content.substring(0, 20000); // Limit search scope
       const match = header.match(/;PRINT.TIME:(\d+)/);

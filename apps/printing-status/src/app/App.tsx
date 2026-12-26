@@ -23,11 +23,6 @@ const theme = createTheme({
   },
   typography: {
     fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-    h3: {
-      fontWeight: 900,
-      letterSpacing: 0,
-      lineHeight: 1.08,
-    },
     h5: {
       fontWeight: 850,
       letterSpacing: 0,
@@ -46,16 +41,6 @@ const theme = createTheme({
       styleOverrides: {
         body: {
           backgroundColor: '#f3f5f4',
-        },
-      },
-    },
-    MuiLinearProgress: {
-      styleOverrides: {
-        root: {
-          backgroundColor: '#e6ebf1',
-        },
-        bar: {
-          backgroundColor: '#315f72',
         },
       },
     },

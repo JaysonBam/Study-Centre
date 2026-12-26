@@ -15,7 +15,7 @@ import { canUseProjectGmailThread, GMAIL_THREAD_ACCOUNT_MISMATCH } from '@/featu
 import { isGmailAttachmentDownloadEligible, isGmailAttachmentSavedLocally } from '@/features/gmail/model/gmailAttachmentAvailability.ts';
 import type { GmailThreadSnapshot } from '@/api/gmail/types.ts';
 import type { Project } from '@/api/projectTypes.ts';
-import { isValidModuleCode, normalizeModuleCode } from '@/features/projects/model/moduleCode.ts';
+import { normalizeModuleCode } from '@/features/projects/model/moduleCode.ts';
 
 const baseThread = (body: string, overrides: Partial<GmailThreadSnapshot> = {}): GmailThreadSnapshot => ({
   id: 'thread-1',
@@ -114,11 +114,10 @@ test('front-end module codes normalize to three letters, one space, and three nu
   assert.equal(normalizeModuleCode('MRN422'), 'MRN 422');
   assert.equal(normalizeModuleCode('MRN 422'), 'MRN 422');
   assert.equal(normalizeModuleCode('mrn422'), 'MRN 422');
-  assert.equal(isValidModuleCode('MRN 422'), true);
-  assert.equal(isValidModuleCode('MR 422'), false);
-  assert.equal(isValidModuleCode('MRN 42'), false);
-  assert.equal(isValidModuleCode('422 MRN'), false);
-  assert.equal(isValidModuleCode('MRN-422'), false);
+  assert.equal(normalizeModuleCode('MR 422'), null);
+  assert.equal(normalizeModuleCode('MRN 42'), null);
+  assert.equal(normalizeModuleCode('422 MRN'), null);
+  assert.equal(normalizeModuleCode('MRN-422'), null);
 });
 
 test('Gmail suggestions include a saved module found anywhere in the thread', () => {

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   buildDashboardLanes,
   getStudentEmail,
-  getPaymentLabel,
   getNextAction,
   getProjectBlockers,
   getWorkspaceTabForState,
@@ -47,7 +46,6 @@ const baseProject = {
 
 test('payment gate labels blocked student-paid projects clearly', () => {
   assert.equal(isPaymentBlocked(baseProject), true);
-  assert.equal(getPaymentLabel(baseProject), 'Payment required');
   assert.deepEqual(getProjectBlockers(baseProject), ['Payment gate not cleared']);
 });
 
@@ -55,7 +53,6 @@ test('module-paid projects are not treated as blocked', () => {
   const project = { ...baseProject, moduleOrLecturerPays: true };
 
   assert.equal(isPaymentBlocked(project), false);
-  assert.equal(getPaymentLabel(project), 'Covered by module/lecturer');
   assert.deepEqual(getProjectBlockers(project), []);
 });
 

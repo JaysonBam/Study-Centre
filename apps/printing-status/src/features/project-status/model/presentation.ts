@@ -4,9 +4,6 @@ import type { PublicProjectDto } from '@/api/types';
 type StatusPresentation = {
   label: string;
   description: string;
-  color: string;
-  background: string;
-  border: string;
   milestone: number;
 };
 
@@ -16,81 +13,51 @@ const statePresentation: Record<ProjectState, StatusPresentation> = {
   INTAKE: {
     label: 'Submitted',
     description: 'Your request has been received.',
-    color: '#475569',
-    background: '#f8fafc',
-    border: '#cbd5e1',
     milestone: 0,
   },
   REVIEW: {
     label: 'Under review',
     description: 'MISC is checking your files, materials, and print details.',
-    color: '#1d4ed8',
-    background: '#eff6ff',
-    border: '#bfdbfe',
     milestone: 1,
   },
   QUOTE: {
     label: 'Quote in progress',
     description: 'Your quote is being prepared.',
-    color: '#9a5b13',
-    background: '#fff8e8',
-    border: '#f6d58b',
     milestone: 2,
   },
   AWAITING_PAYMENT: {
     label: 'Payment required',
     description: 'Your quote is ready. Payment must be completed before production starts.',
-    color: '#9a5b13',
-    background: '#fff8e8',
-    border: '#f6d58b',
     milestone: 2,
   },
   READY_FOR_PRINTING: {
     label: 'Scheduled for production',
     description: 'Your project is approved and waiting for a machine slot.',
-    color: '#0f766e',
-    background: '#effcf9',
-    border: '#99e5d8',
     milestone: 3,
   },
   IN_PRODUCTION: {
     label: 'In production',
     description: 'Your parts are queued or currently printing.',
-    color: '#0f766e',
-    background: '#effcf9',
-    border: '#99e5d8',
     milestone: 3,
   },
   READY_FOR_COLLECTION: {
     label: 'Ready to collect',
     description: 'Your project is ready at the MISC front desk.',
-    color: '#2f6d3a',
-    background: '#f1f9f2',
-    border: '#b9dfbe',
     milestone: 4,
   },
   PARTIALLY_COLLECTED: {
     label: 'Collection in progress',
     description: 'Some items have been collected. Check the parts below for what remains.',
-    color: '#6d4aae',
-    background: '#f7f3ff',
-    border: '#d9ccf3',
     milestone: 4,
   },
   CLOSED: {
     label: 'Collected and complete',
     description: 'This project has been collected and closed.',
-    color: '#486422',
-    background: '#f5f9ec',
-    border: '#d4e4af',
     milestone: 4,
   },
   CANCELLED: {
     label: 'Project cancelled',
     description: 'This project has been cancelled by MISC.',
-    color: '#5b6472',
-    background: '#f5f6f7',
-    border: '#d6dae0',
     milestone: -1,
   },
 };
@@ -109,9 +76,6 @@ export function getStatusPresentation(project: PublicProjectDto) {
     statePresentation[project.state as ProjectState] || {
       label: project.state_label || project.state,
       description: project.state_description || `Current status: ${project.state}`,
-      color: '#475569',
-      background: '#f8fafc',
-      border: '#cbd5e1',
       milestone: 0,
     }
   );

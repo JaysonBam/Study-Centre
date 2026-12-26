@@ -193,7 +193,7 @@
       .forge-app-shell {
         background: radial-gradient(ellipse at 12% -15%, rgba(56, 189, 248, 0.045), transparent 40rem), var(--ui-bg);
       }
-      .forge-tab-active, .forge-stamp { background: var(--forge-surface-strong); }
+      .forge-stamp { background: var(--forge-surface-strong); }
       .email-token-chip { background: #12334b; color: #bae6fd; }
       .forge-button-primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 3px 10px rgba(0, 0, 0, 0.12); }
       .forge-button-primary:hover { background: #075985; box-shadow: var(--forge-shadow-soft); }
@@ -341,10 +341,6 @@
     background: linear-gradient(90deg, rgba(214, 168, 79, 0.65), rgba(203, 213, 225, 0));
   }
 
-  .forge-metal {
-    background: var(--forge-surface);
-  }
-
   .forge-command-input {
     border: 1px solid var(--forge-border);
     border-radius: 6px;
@@ -414,13 +410,6 @@
       inset 0 -2px 0 rgba(56, 189, 248, 0.42),
       inset 0 0 0 1px rgba(214, 168, 79, 0.24),
       0 5px 14px rgba(15, 23, 42, 0.08);
-  }
-
-  .forge-tab-active {
-    border: 1px solid rgba(14, 165, 233, 0.36);
-    background: var(--forge-ink);
-    color: #ffffff;
-    box-shadow: inset 0 -2px 0 rgba(214, 168, 79, 0.64), 0 8px 18px rgba(15, 23, 42, 0.18);
   }
 
   .forge-stamp {
