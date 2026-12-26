@@ -80,22 +80,8 @@
     },
     {
       "file": "src/features/bookings/hooks/useBookingActions.tsx",
-      "rule": "no-empty",
-      "message": "Empty block statement.",
-      "severity": 2,
-      "count": 1
-    },
-    {
-      "file": "src/features/bookings/hooks/useBookingActions.tsx",
       "rule": "prefer-const",
       "message": "'uuid' is never reassigned. Use 'const' instead.",
-      "severity": 2,
-      "count": 1
-    },
-    {
-      "file": "src/features/bookings/hooks/useBookingActions.tsx",
-      "rule": "prefer-const",
-      "message": "'extendedEnd' is never reassigned. Use 'const' instead.",
       "severity": 2,
       "count": 1
     },
@@ -188,7 +174,7 @@
       "rule": "@typescript-eslint/no-explicit-any",
       "message": "Unexpected any. Specify a different type.",
       "severity": 2,
-      "count": 5
+      "count": 4
     },
     {
       "file": "src/main.tsx",

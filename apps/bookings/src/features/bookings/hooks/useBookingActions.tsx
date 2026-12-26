@@ -1,16 +1,17 @@
 import {
   getBookingGroup,
   listConflictSlots,
-  endBookingGroup,
   createBookings,
   updateBookingGroup,
-  deleteBookings,
   findEarlierBookings,
   endEarlierBookings,
   deleteBooking,
   updateBooking,
   createBooking,
   deleteBookingGroup,
+  saveBookingWithReclaim,
+  extendBooking,
+  extendBookingGroup,
 } from '@/api/bookings';
 import { useMemo } from 'react';
 import { format, parseISO, addMinutes, eachDayOfInterval, differenceInMinutes, isSameDay } from 'date-fns';
@@ -180,7 +181,7 @@ export function useBookingActions(
       }
 
       if (extensionMins > 0) {
-        // Extension ends the current group segment and creates a new active segment.
+        // Extension atomically ends the current group segment and creates a new active segment.
         const start = parseISO(`${startDate}T${startClock}`);
         const originalDuration = parseInt(duration, 10);
         const end = addMinutes(start, originalDuration);
@@ -188,44 +189,20 @@ export function useBookingActions(
 
         const newClumpId = crypto.randomUUID();
 
-        const { error: updateError } = await endBookingGroup(prefill.booking.bulk_booking_id, {
-          state: 'Ended',
-          end_time: format(end, 'HH:mm:ss'), // Ensure they end at the proper time
+        const { data: extendedCount, error: extendError } = await extendBookingGroup({
+          p_bulk_booking_id: prefill.booking.bulk_booking_id,
+          p_new_bulk_booking_id: newClumpId,
+          p_end_time: format(end, 'HH:mm:ss'),
+          p_extended_end_time: format(extendedEnd, 'HH:mm:ss'),
+          p_booked_by: staffName,
+          p_course_id: basePayload.course_id,
+          p_course_name: basePayload.course_name,
+          p_student_numbers: basePayload.student_numbers ?? null,
         });
 
-        if (updateError) throw updateError;
+        if (extendError) throw extendError;
 
-        const newBookings = group.map((b) => {
-          let nextStudentNumbers = b.student_numbers;
-          if (basePayload.student_numbers && basePayload.student_numbers.startsWith('bulk booking -')) {
-            const parts = basePayload.student_numbers.split(' - ');
-            if (parts.length === 3) {
-              nextStudentNumbers = `bulk booking - ${newClumpId} - ${parts[2]}`;
-            }
-          } else if (b.student_numbers && b.student_numbers.startsWith('bulk booking -')) {
-            const parts = b.student_numbers.split(' - ');
-            if (parts.length === 3) {
-              nextStudentNumbers = `bulk booking - ${newClumpId} - ${parts[2]}`;
-            }
-          }
-
-          return {
-            ...basePayload,
-            room_id: b.room_id,
-            booking_day: b.booking_day, // Assume extending on same day
-            start_time: format(end, 'HH:mm:ss'),
-            end_time: format(extendedEnd, 'HH:mm:ss'),
-            state: 'Active',
-            student_numbers: nextStudentNumbers,
-            borrowed_items: b.borrowed_items, // Copy from previous
-            bulk_booking_id: newClumpId,
-          };
-        });
-
-        const { error: insertError } = await createBookings(newBookings);
-        if (insertError) throw insertError;
-
-        showToast('Extended Group', `Extended ${newBookings.length} bookings`, 'success');
+        showToast('Extended Group', `Extended ${extendedCount ?? group.length} bookings`, 'success');
       } else {
         const end = addMinutes(parseISO(`${startDate}T${startClock}`), Number(duration));
         const updatePayload = {
@@ -390,7 +367,7 @@ export function useBookingActions(
       showToast('Unavailable', 'Availability has not loaded for this date. Please try again.', 'info');
       return;
     }
-    const bookingsToDelete: string[] = [];
+    const bookingsToDelete: number[] = [];
     if (!isBulkBooking) {
       const hasCollision = dayBookings.some((b) => {
         if (String(b.room_id) !== String(roomId)) return false;
@@ -403,9 +380,10 @@ export function useBookingActions(
 
         if (overlaps) {
           if (isReclaimableReservation(b, roomRequest)) {
-            // Late bookings can be auto-removed to free this overlapping slot.
-            if (!bookingsToDelete.includes(String(b.id))) {
-              bookingsToDelete.push(String(b.id));
+            // Late bookings can be reclaimed atomically inside the save transaction.
+            const candidateId = Number(b.id);
+            if (!bookingsToDelete.includes(candidateId)) {
+              bookingsToDelete.push(candidateId);
             }
             return false;
           }
@@ -427,15 +405,6 @@ export function useBookingActions(
           cancelText: 'No',
         });
         if (!ok) return;
-
-        setLoading(true);
-        const { error } = await deleteBookings(bookingsToDelete);
-        if (error) {
-          console.error(error);
-          showToast('Error', 'Failed to delete overlapping booking', 'error');
-          setLoading(false);
-          return;
-        }
       }
     }
 
@@ -457,39 +426,12 @@ export function useBookingActions(
     try {
       const start = parseISO(`${startDate}T${startClock}`);
 
-      if (state === 'Active') {
-        const startStr = format(start, 'HH:mm:ss');
-
-        const { data: autoEndedBookings } = await findEarlierBookings(startStr, startDate, roomId);
-
-        if (autoEndedBookings && autoEndedBookings.length > 0) {
-          const exactNow = await timeLib.getTime();
-          for (const b of autoEndedBookings) {
-            const bEnd = parseISO(`${startDate}T${b.end_time}`);
-            const diffMins = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;
-            await logEvent('state_change', {
-              type: 'auto',
-              state: 'active_to_ended',
-              time: diffMins,
-            });
-          }
-        }
-
-        const { error: _autoEndError } = await endEarlierBookings(startStr, startDate, roomId, {
-          state: 'Ended',
-        });
-
-        if (_autoEndError) {
-          showToast('Error', 'Failed to auto-end overlapping bookings', 'error');
-        }
-      }
-
       const extensionMins = selectedExtension ? parseInt(selectedExtension, 10) : 0;
 
       const originalDuration = parseInt(duration, 10);
       let end = addMinutes(start, originalDuration);
 
-      let extendedEnd = addMinutes(end, extensionMins);
+      const extendedEnd = addMinutes(end, extensionMins);
 
       if (state === 'Ended' && extensionMins === 0) {
         const now = await timeLib.getTime();
@@ -511,7 +453,6 @@ export function useBookingActions(
             resetFormToDefaults();
             onBookingUpdate?.();
             onClose();
-            setLoading(false);
             return;
           } else {
             end = now;
@@ -519,10 +460,11 @@ export function useBookingActions(
         }
       } else if (!prefill?.booking && extensionMins > 0) {
         end = extendedEnd;
-      } else if (prefill?.booking && extensionMins === 0) {
       }
 
       const booking_day = startDate;
+      const reclaimNow =
+        bookingsToDelete.length > 0 ? format(await timeLib.getTime(), 'yyyy-MM-dd HH:mm:ss') : null;
 
       const basePayload: any = {
         room_id: parseInt(roomId, 10),
@@ -545,16 +487,23 @@ export function useBookingActions(
 
       if (prefill?.booking) {
         if (extensionMins > 0) {
-          // Split existing booking into an ended segment plus a new active extension.
-          const oldPayload = {
-            ...basePayload,
-            start_time: format(start, 'HH:mm:ss'),
-            end_time: format(end, 'HH:mm:ss'),
-            state: 'Ended',
-          };
-
-          const { error: updateError } = await updateBooking(prefill.booking.id, oldPayload);
-          if (updateError) throw updateError;
+          // Atomically end the existing booking and create the new active extension.
+          const { error: extendError } = await extendBooking({
+            p_booking_id: Number(prefill.booking.id),
+            p_room_id: basePayload.room_id,
+            p_course_id: basePayload.course_id,
+            p_course_name: basePayload.course_name,
+            p_booking_day: booking_day,
+            p_start_time: format(start, 'HH:mm:ss'),
+            p_end_time: format(end, 'HH:mm:ss'),
+            p_extended_end_time: format(extendedEnd, 'HH:mm:ss'),
+            p_student_numbers: basePayload.student_numbers,
+            p_borrowed_items: basePayload.borrowed_items,
+            p_booked_by: basePayload.booked_by,
+            p_reclaim_ids: bookingsToDelete.length > 0 ? bookingsToDelete : null,
+            p_reclaim_now: reclaimNow,
+          });
+          if (extendError) throw extendError;
 
           const exactNow = await timeLib.getTime();
           const bEnd = end;
@@ -563,16 +512,6 @@ export function useBookingActions(
             state: 'active_to_ended',
             time: isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000,
           });
-
-          const newPayload = {
-            ...basePayload,
-            start_time: format(end, 'HH:mm:ss'),
-            end_time: format(extendedEnd, 'HH:mm:ss'),
-            state: 'Active',
-          };
-
-          const { error: insertError } = await createBooking(newPayload);
-          if (insertError) throw insertError;
 
           await logEvent('booking_create', {
             type: 'extension',
@@ -584,14 +523,33 @@ export function useBookingActions(
 
           showToast('Extended', 'Booking extended (new session created)', 'success');
         } else {
-          const payload = {
-            ...basePayload,
-            start_time: format(start, 'HH:mm:ss'),
-            end_time: format(end, 'HH:mm:ss'),
-            state,
-          };
-          const { error } = await updateBooking(prefill.booking.id, payload);
-          if (error) throw error;
+          if (bookingsToDelete.length > 0) {
+            const { error } = await saveBookingWithReclaim({
+              p_booking_id: Number(prefill.booking.id),
+              p_room_id: basePayload.room_id,
+              p_course_id: basePayload.course_id,
+              p_course_name: basePayload.course_name,
+              p_booking_day: booking_day,
+              p_start_time: format(start, 'HH:mm:ss'),
+              p_end_time: format(end, 'HH:mm:ss'),
+              p_student_numbers: basePayload.student_numbers,
+              p_borrowed_items: basePayload.borrowed_items,
+              p_booked_by: basePayload.booked_by,
+              p_state: state,
+              p_reclaim_ids: bookingsToDelete,
+              p_reclaim_now: reclaimNow,
+            });
+            if (error) throw error;
+          } else {
+            const payload = {
+              ...basePayload,
+              start_time: format(start, 'HH:mm:ss'),
+              end_time: format(end, 'HH:mm:ss'),
+              state,
+            };
+            const { error } = await updateBooking(prefill.booking.id, payload);
+            if (error) throw error;
+          }
 
           if (state !== prefill.booking.state) {
             const exactNow = await timeLib.getTime();
@@ -620,14 +578,33 @@ export function useBookingActions(
           showToast('Updated', 'Booking updated', 'success');
         }
       } else {
-        const payload = {
-          ...basePayload,
-          start_time: format(start, 'HH:mm:ss'),
-          end_time: format(end, 'HH:mm:ss'),
-          state,
-        };
-        const { error } = await createBooking(payload);
-        if (error) throw error;
+        if (bookingsToDelete.length > 0) {
+          const { error } = await saveBookingWithReclaim({
+            p_booking_id: null,
+            p_room_id: basePayload.room_id,
+            p_course_id: basePayload.course_id,
+            p_course_name: basePayload.course_name,
+            p_booking_day: booking_day,
+            p_start_time: format(start, 'HH:mm:ss'),
+            p_end_time: format(end, 'HH:mm:ss'),
+            p_student_numbers: basePayload.student_numbers,
+            p_borrowed_items: basePayload.borrowed_items,
+            p_booked_by: basePayload.booked_by,
+            p_state: state,
+            p_reclaim_ids: bookingsToDelete,
+            p_reclaim_now: reclaimNow,
+          });
+          if (error) throw error;
+        } else {
+          const payload = {
+            ...basePayload,
+            start_time: format(start, 'HH:mm:ss'),
+            end_time: format(end, 'HH:mm:ss'),
+            state,
+          };
+          const { error } = await createBooking(payload);
+          if (error) throw error;
+        }
 
         await logEvent('booking_create', {
           type: isSmartSelecting ? 'smart' : 'manual',
@@ -639,6 +616,34 @@ export function useBookingActions(
 
         showToast('Saved', 'Booking created', 'success');
       }
+
+      if (state === 'Active') {
+        const startStr = format(start, 'HH:mm:ss');
+
+        const { data: autoEndedBookings } = await findEarlierBookings(startStr, startDate, roomId);
+
+        if (autoEndedBookings && autoEndedBookings.length > 0) {
+          const exactNow = await timeLib.getTime();
+          for (const b of autoEndedBookings) {
+            const bEnd = parseISO(`${startDate}T${b.end_time}`);
+            const diffMins = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;
+            await logEvent('state_change', {
+              type: 'auto',
+              state: 'active_to_ended',
+              time: diffMins,
+            });
+          }
+        }
+
+        const { error: _autoEndError } = await endEarlierBookings(startStr, startDate, roomId, {
+          state: 'Ended',
+        });
+
+        if (_autoEndError) {
+          showToast('Error', 'Failed to auto-end overlapping bookings', 'error');
+        }
+      }
+
       resetFormToDefaults();
       onBookingUpdate?.(staffName !== prefill?.booking?.booked_by ? staffName : undefined);
       onClose();

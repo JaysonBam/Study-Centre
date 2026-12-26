@@ -20,10 +20,10 @@ export const updateRoomLabels = (id: string | number, updates: Record<string, un
 export const listRoomNames = () => apiResult(supabase.from('rooms').select('id, name'));
 
 export const deleteRooms = (id: readonly (string | number)[]) =>
-  apiResult(supabase.from('rooms').delete().in('id', id));
+  apiResult(supabase.from('rooms').delete().in('id', id).select('id'));
 
 export const updateRoom = (id: string | number, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('rooms').update(updates).eq('id', id));
+  apiResult(supabase.from('rooms').update(updates).eq('id', id).select('id'));
 
 export const createRooms = (records: Record<string, unknown> | Record<string, unknown>[]) =>
-  apiResult(supabase.from('rooms').insert(records));
+  apiResult(supabase.from('rooms').insert(records).select('*'));

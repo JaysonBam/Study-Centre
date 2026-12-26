@@ -31,7 +31,7 @@ export async function createAccessDatabase(includeExpiry = true) {
   `)
   const migrations = new URL('../../../../services/bookings/supabase/migrations/', import.meta.url)
   for (const name of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
-    if (!includeExpiry && name === '20260930160000_user_access_expiry.sql') continue
+    if (!includeExpiry && name >= '20260930160000_user_access_expiry.sql') continue
     await db.exec(await readFile(new URL(name, migrations), 'utf8'))
   }
   for (const account of Object.values(accounts)) {
