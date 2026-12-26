@@ -2,7 +2,7 @@ import { listCourseNames } from '@/api/courses';
 import { listRoomNames } from '@/api/rooms';
 import { getBookingReportPage } from '@/api/reports';
 import { useState, useEffect } from 'react';
-import * as XLSX from 'xlsx';
+import type { WorkSheet } from 'xlsx';
 import { Typography } from '@mui/material';
 import { useLayout } from '@/shared/context/LayoutContext';
 import { format, parse, differenceInMinutes } from 'date-fns';
@@ -89,12 +89,10 @@ export function useBookingReports() {
         return;
       }
 
-      const { data: rooms, error: roomsError } = await listRoomNames();
+      const [{ data: rooms, error: roomsError }, { data: courses, error: coursesError }, XLSX] =
+        await Promise.all([listRoomNames(), listCourseNames(), import('xlsx')]);
 
       if (roomsError) throw roomsError;
-
-      const { data: courses, error: coursesError } = await listCourseNames();
-
       if (coursesError) throw coursesError;
 
       const roomMap = new Map(rooms?.map((r) => [r.id, r.name]));
@@ -306,7 +304,7 @@ export function useBookingReports() {
 
       XLSX.utils.book_append_sheet(wb, ws1, 'Raw Data');
 
-      const formatStatSheet = (ws: XLSX.WorkSheet) => {
+      const formatStatSheet = (ws: WorkSheet) => {
         if (!ws['!ref']) return;
         const range = XLSX.utils.decode_range(ws['!ref']);
         for (let R = range.s.r + 1; R <= range.e.r; ++R) {
@@ -338,7 +336,7 @@ export function useBookingReports() {
       formatStatSheet(ws3);
       XLSX.utils.book_append_sheet(wb, ws3, 'Course Stats');
 
-      const setColWidth = (ws: XLSX.WorkSheet, data: any[]) => {
+      const setColWidth = (ws: WorkSheet, data: any[]) => {
         if (data.length === 0) return;
         // Size each column to the longest value in that column.
         const cols = Object.keys(data[0]).map((key) => {

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Box, Button, IconButton, Popover, Tooltip, Typography } from '@mui/material';
-import { HelpOutline as HelpOutlineIcon } from '@mui/icons-material';
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 
 interface ContextHelpProps {
   id: string;

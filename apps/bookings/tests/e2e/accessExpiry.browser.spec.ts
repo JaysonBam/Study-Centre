@@ -187,8 +187,24 @@ test('permanent users retain room booking CRUD and desktop search', async ({ pag
     await page.reload()
   }
   await page.locator('main').getByText('Updated booking', { exact: true }).click()
+  // Keep the server response pending to catch premature removal from the grid.
+  const pending = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await page.route('**/rest/v1/bookings?*', async route => {
+    if (route.request().method() === 'DELETE') {
+      pending.resolve()
+      await release.promise
+    }
+    await route.fallback()
+  })
   await edit.getByRole('button', { name: 'Delete', exact: true }).click()
   await page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Delete Booking', exact: true }) }).getByRole('button', { name: 'Delete', exact: true }).click()
+  await pending.promise
+  try {
+    await expect(page.locator('main').getByText('Updated booking', { exact: true })).toBeVisible()
+  } finally {
+    release.resolve()
+  }
   await expect(page.locator('main').getByText('Updated booking', { exact: true })).not.toBeVisible()
   expect((await db.query('select id from bookings')).rows).toHaveLength(1)
 })

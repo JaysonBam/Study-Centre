@@ -1,7 +1,7 @@
 import { AppBar, Toolbar, IconButton, Typography } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
 import { useTheme } from '@mui/material/styles';
-import { useLayout } from '../context/LayoutContext';
+import { useHeaderContent, useLayout } from '../context/LayoutContext';
 
 type Props = {
   title?: string;
@@ -9,7 +9,8 @@ type Props = {
 
 export default function Header({ title = 'Dashboard Overview' }: Props) {
   const theme = useTheme();
-  const { open: finalOpen, onToggle: finalOnToggle, drawerWidth, headerContent } = useLayout();
+  const { open: finalOpen, onToggle: finalOnToggle, drawerWidth } = useLayout();
+  const headerContent = useHeaderContent();
 
   return (
     <AppBar

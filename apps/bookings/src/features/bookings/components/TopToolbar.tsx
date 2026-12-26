@@ -1,12 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
 import { Button, TextField, Box } from '@mui/material';
-import {
-  Add as AddIcon,
-  Search as SearchIcon,
-  Warning as WarningIcon,
-  Schedule as ScheduleIcon,
-} from '@mui/icons-material';
+import AddIcon from '@mui/icons-material/Add';
+import SearchIcon from '@mui/icons-material/Search';
+import WarningIcon from '@mui/icons-material/Warning';
+import ScheduleIcon from '@mui/icons-material/Schedule';
 import { DateInput } from '@/shared/ui/DateInput';
 import { activateLightsaber } from '@/shared/lib/lightsaber';
 

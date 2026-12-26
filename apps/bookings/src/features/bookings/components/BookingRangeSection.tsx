@@ -1,5 +1,5 @@
 import { Button, Box, Typography, IconButton, FormHelperText } from '@mui/material';
-import { Close as CloseIcon } from '@mui/icons-material';
+import CloseIcon from '@mui/icons-material/Close';
 import { DateInput } from '@/shared/ui/DateInput';
 import { TimeInput } from '@/shared/ui/TimeInput';
 import { type BookingRange } from '@/shared/lib/bookingEntry';

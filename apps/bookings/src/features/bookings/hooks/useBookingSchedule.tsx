@@ -1,3 +1,4 @@
+import type { GridBookingView } from '../components/BookingCell';
 import {
   getBooking,
   getBookingHandover,
@@ -5,9 +6,12 @@ import {
   updateBooking,
   updateBookingGroupState,
 } from '@/api/bookings';
-import { getOperationHours } from '@/api/settings';
-import { listCourseChoices } from '@/api/courses';
-import { listBookableRooms } from '@/api/rooms';
+import {
+  getCoalescedOperationHours,
+  loadScheduleMeta,
+  resolveTestingClockDate,
+  type CachedOpeningHours,
+} from '@/api/readCache';
 import { useState, useEffect, useRef, SyntheticEvent, useCallback } from 'react';
 import timeLib from '@/shared/lib/time';
 import { TopToolbar } from '../components/TopToolbar';
@@ -21,7 +25,12 @@ export function useBookingSchedule() {
 
   const { setHeaderContent } = useLayout();
 
-  const [selectedDate, setSelectedDate] = useState<Date>(new Date());
+  const [selectedDate, setSelectedDate] = useState(() => new Date());
+  const dateChosen = useRef(false);
+  const selectDate = useCallback((date: Date) => {
+    dateChosen.current = true;
+    setSelectedDate(date);
+  }, []);
 
   const [currentUser, setCurrentUser] = useState<string>('');
 
@@ -38,15 +47,14 @@ export function useBookingSchedule() {
 
   const [snackbarSeverity, setSnackbarSeverity] = useState<'success' | 'error' | 'info'>('info');
 
-  const showToast = (
-    title: string,
-    description: string,
-    severity: 'success' | 'error' | 'info' = 'success',
-  ) => {
-    setSnackbarMessage(`${title}: ${description}`);
-    setSnackbarSeverity(severity);
-    setSnackbarOpen(true);
-  };
+  const showToast = useCallback(
+    (title: string, description: string, severity: 'success' | 'error' | 'info' = 'success') => {
+      setSnackbarMessage(`${title}: ${description}`);
+      setSnackbarSeverity(severity);
+      setSnackbarOpen(true);
+    },
+    [],
+  );
 
   const handleStatusCountsChange = useCallback((late: number, overdue: number) => {
     setStatusCounts((prev) => {
@@ -60,18 +68,9 @@ export function useBookingSchedule() {
     setIsSearchOpen(true);
   }, []);
 
-  const handleSnackbarClose = (_?: SyntheticEvent | Event, reason?: string) => {
+  const handleSnackbarClose = useCallback((_?: SyntheticEvent | Event, reason?: string) => {
     if (reason === 'clickaway') return;
     setSnackbarOpen(false);
-  };
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const t = await timeLib.getTime();
-        setSelectedDate(t);
-      } catch (e) {}
-    })();
   }, []);
 
   const [panelOpen, setPanelOpen] = useState(false);
@@ -92,30 +91,39 @@ export function useBookingSchedule() {
 
   const [courses, setCourses] = useState<any[]>([]);
 
+  const [openingHours, setOpeningHours] = useState<CachedOpeningHours | undefined>();
+
+  const [scheduleBookings, setScheduleBookings] = useState<GridBookingView[]>([]);
+
   useEffect(() => {
+    let active = true;
     const fetchData = async () => {
       try {
-        const [{ data: roomsData, error: roomsError }, { data: coursesData, error: coursesError }] =
-          await Promise.all([listBookableRooms(), listCourseChoices()]);
+        const { data: meta, error } = await loadScheduleMeta();
+        if (!active) return;
+        if (error || !meta) throw error || new Error('Failed to load schedule metadata');
 
-        if (roomsError) throw roomsError;
-        if (coursesError) throw coursesError;
+        setRooms(meta.rooms);
+        setCourses(meta.courses);
+        setOpeningHours(meta.openingHours);
 
-        setRooms(
-          (roomsData || [])
-            .filter((r: any) => r.is_available !== false)
-            .map((r: any) => ({ ...r, id: String(r.id) })),
-        );
-        setCourses(coursesData || []);
+        const resolvedTime = resolveTestingClockDate(meta.testingClock);
+        const resolvedDay = format(resolvedTime, 'yyyy-MM-dd');
+        if (!dateChosen.current)
+          setSelectedDate((prev) => (format(prev, 'yyyy-MM-dd') === resolvedDay ? prev : resolvedTime));
       } catch (error) {
+        if (!active) return;
         console.error('Failed to load initial data', error);
         showToast('Error', 'Failed to load rooms and courses. Please refresh.', 'error');
       }
     };
-    fetchData();
-  }, []);
+    void fetchData();
+    return () => {
+      active = false;
+    };
+  }, [showToast]);
 
-  const handleBookingSelect = (id: string) => {
+  const handleBookingSelect = useCallback((id: string) => {
     setHighlightedBookingId(id);
     if (highlightTimeoutRef.current) {
       clearTimeout(highlightTimeoutRef.current);
@@ -123,21 +131,13 @@ export function useBookingSchedule() {
     highlightTimeoutRef.current = setTimeout(() => {
       setHighlightedBookingId(null);
     }, 3000);
-  };
+  }, []);
 
   const handleBookClick = useCallback(async () => {
-    const now = await timeLib.getTime();
+    const [now, hours] = await Promise.all([timeLib.getTime(), getCoalescedOperationHours()]);
 
-    const { data: settings } = await getOperationHours();
-
-    let openTime = '06:00';
-    let closeTime = '21:00';
-
-    if (settings?.value) {
-      const val = settings.value as any;
-      openTime = val.start ?? val.open ?? '06:00';
-      closeTime = val.end ?? val.close ?? '21:00';
-    }
+    const openTime = hours.start || '06:00';
+    const closeTime = hours.end || '21:00';
 
     const [closeH, closeM] = closeTime.split(':').map(Number);
     const [openH, openM] = openTime.split(':').map(Number);
@@ -170,149 +170,166 @@ export function useBookingSchedule() {
     setPanelOpen(true);
   }, [selectedDate]);
 
-  const handleCellClick = (roomId: string, timeSlotIso: string) => {
+  const handleCellClick = useCallback((roomId: string, timeSlotIso: string) => {
     setPanelData({ roomId, timeSlot: timeSlotIso });
     setCreationStartTime(Date.now());
     setPanelOpen(true);
-  };
+  }, []);
 
-  const handleBookingClick = (bookingId: string) => {
-    (async () => {
-      try {
-        const { data, error } = await getBooking(bookingId);
-        if (error) {
-          console.error('Error fetching booking', error);
-          showToast('Error', 'Could not load full booking details', 'error');
-          setPanelData({ bookingId });
-        } else {
-          setPanelData({ booking: data });
-        }
-      } catch (e) {
-        console.error('Failed to load booking', e);
-        showToast('Error', 'Failed to load booking details', 'error');
-        setPanelData({ bookingId });
-      } finally {
-        setPanelOpen(true);
-      }
-    })();
-  };
-
-  const handleQuickAction = async (
-    bookingId: string,
-    action: 'activate' | 'end',
-    source?: 'quick' | 'double_tap',
-  ) => {
-    const logType = source === 'double_tap' ? 'double_tap' : 'quick';
-    try {
-      const { data: booking, error: fetchError } = await getBookingHandover(bookingId);
-
-      if (fetchError || !booking) throw fetchError || new Error('Booking not found');
-
-      const roomName = (booking as any).rooms?.name || `Room ${booking.room_id}`;
-      const startTime = format(parseISO(`${booking.booking_day}T${booking.start_time}`), 'HH:mm');
-      const endTime = format(parseISO(`${booking.booking_day}T${booking.end_time}`), 'HH:mm');
-
-      const now = await timeLib.getTime();
-      const m = now.getMinutes();
-      const roundedM = Math.round(m / 30) * 30;
-      now.setMinutes(roundedM);
-      now.setSeconds(0);
-      now.setMilliseconds(0);
-
-      const bookingStart = parseISO(`${booking.booking_day}T${booking.start_time}`);
-      const bookingEnd = parseISO(`${booking.booking_day}T${booking.end_time}`);
-
-      const exactNow = await timeLib.getTime();
-
-      if (action === 'activate') {
-        const confirmed = await confirm({
-          title: 'Start Booking',
-          description: `Start ${startTime} - ${endTime} booking for ${roomName}?`,
-          confirmText: 'Start',
-          cancelText: 'Cancel',
-        });
-        if (!confirmed) return;
-      } else if (action === 'end') {
-        let warningMessage: string | undefined;
-
-        if (now < bookingEnd) {
-          if (now <= bookingStart) {
-            warningMessage =
-              'Booking has not started or has not been active long enough and will be permanently deleted.';
+  const handleBookingClick = useCallback(
+    (bookingId: string) => {
+      (async () => {
+        try {
+          const { data, error } = await getBooking(bookingId);
+          if (error) {
+            console.error('Error fetching booking', error);
+            showToast('Error', 'Could not load full booking details', 'error');
+            setPanelData({ bookingId });
           } else {
-            const newEndTime = format(now, 'HH:mm');
-            warningMessage = `Booking is ending early and will be adjusted to ${startTime} - ${newEndTime}.`;
+            setPanelData({ booking: data });
           }
+        } catch (e) {
+          console.error('Failed to load booking', e);
+          showToast('Error', 'Failed to load booking details', 'error');
+          setPanelData({ bookingId });
+        } finally {
+          setPanelOpen(true);
         }
+      })();
+    },
+    [showToast],
+  );
 
-        const confirmed = await confirm({
-          title: 'End Booking',
-          description: `End booking ${startTime} - ${endTime} for ${roomName}?`,
-          warning: warningMessage,
-          confirmText: 'End',
-          cancelText: 'Cancel',
-        });
-        if (!confirmed) return;
-      }
+  const handleQuickAction = useCallback(
+    async (bookingId: string, action: 'activate' | 'end', source?: 'quick' | 'double_tap') => {
+      const logType = source === 'double_tap' ? 'double_tap' : 'quick';
+      try {
+        const [{ data: booking, error: fetchError }, exactNow] = await Promise.all([
+          getBookingHandover(bookingId),
+          timeLib.getTime(),
+        ]);
 
-      let scope = 'single';
-      if (booking.bulk_booking_id) {
-        // Bulk bookings require explicit scope selection.
-        const result = await confirm({
-          title: action === 'activate' ? 'Activate Booking' : 'End Booking',
-          description: `This booking is part of a bulk group.`,
-          cancelText: 'Cancel',
-          actions: [
-            {
-              label: `${action === 'activate' ? 'Activate' : 'End'} This Only`,
-              value: 'single',
-              variant: 'outlined',
-            },
-            {
-              label: `${action === 'activate' ? 'Activate' : 'End'} Entire Group`,
-              value: 'group',
-              variant: 'contained',
-            },
-          ],
-        });
-        if (!result) return;
-        scope = result;
-      }
+        if (fetchError || !booking) throw fetchError || new Error('Booking not found');
 
-      const newState = action === 'activate' ? 'Active' : 'Ended';
+        const roomName = (booking as any).rooms?.name || `Room ${booking.room_id}`;
+        const startTime = format(parseISO(`${booking.booking_day}T${booking.start_time}`), 'HH:mm');
+        const endTime = format(parseISO(`${booking.booking_day}T${booking.end_time}`), 'HH:mm');
 
-      if (action === 'end') {
-        if (scope === 'single') {
-          if (booking?.borrowed_items && booking.borrowed_items.length > 0) {
-            const lowercasedItems = booking.borrowed_items.map((item: string) => item.toLowerCase());
-            const itemsList = lowercasedItems.join(', ');
-            const lastIndex = itemsList.lastIndexOf(', ');
-            const formattedList =
-              lastIndex !== -1
-                ? itemsList.substring(0, lastIndex) + ' and ' + itemsList.substring(lastIndex + 2)
-                : itemsList;
+        const now = new Date(exactNow.getTime());
+        const m = now.getMinutes();
+        const roundedM = Math.round(m / 30) * 30;
+        now.setMinutes(roundedM);
+        now.setSeconds(0);
+        now.setMilliseconds(0);
 
-            const verb = lowercasedItems.length === 1 ? 'Is' : 'Are';
-            const returned = await confirm({
-              title: 'Confirm Return',
-              description: `${verb} ${formattedList} returned?`,
-              confirmText: 'Yes',
-              cancelText: 'No',
-            });
-            if (!returned) return;
-          }
+        const bookingStart = parseISO(`${booking.booking_day}T${booking.start_time}`);
+        const bookingEnd = parseISO(`${booking.booking_day}T${booking.end_time}`);
+
+        if (action === 'activate') {
+          const confirmed = await confirm({
+            title: 'Start Booking',
+            description: `Start ${startTime} - ${endTime} booking for ${roomName}?`,
+            confirmText: 'Start',
+            cancelText: 'Cancel',
+          });
+          if (!confirmed) return;
+        } else if (action === 'end') {
+          let warningMessage: string | undefined;
 
           if (now < bookingEnd) {
-            // End-before-start deletes; mid-session end truncates end_time.
             if (now <= bookingStart) {
-              const { error } = await deleteBooking(bookingId);
-              if (error) throw error;
-              showToast('Deleted', 'Booking deleted (ended before start time)', 'info');
-              return;
+              warningMessage =
+                'Booking has not started or has not been active long enough and will be permanently deleted.';
             } else {
-              const newEndTime = format(now, 'HH:mm:ss');
-              const { error } = await updateBooking(bookingId, { state: newState, end_time: newEndTime });
+              const newEndTime = format(now, 'HH:mm');
+              warningMessage = `Booking is ending early and will be adjusted to ${startTime} - ${newEndTime}.`;
+            }
+          }
+
+          const confirmed = await confirm({
+            title: 'End Booking',
+            description: `End booking ${startTime} - ${endTime} for ${roomName}?`,
+            warning: warningMessage,
+            confirmText: 'End',
+            cancelText: 'Cancel',
+          });
+          if (!confirmed) return;
+        }
+
+        let scope = 'single';
+        if (booking.bulk_booking_id) {
+          // Bulk bookings require explicit scope selection.
+          const result = await confirm({
+            title: action === 'activate' ? 'Activate Booking' : 'End Booking',
+            description: `This booking is part of a bulk group.`,
+            cancelText: 'Cancel',
+            actions: [
+              {
+                label: `${action === 'activate' ? 'Activate' : 'End'} This Only`,
+                value: 'single',
+                variant: 'outlined',
+              },
+              {
+                label: `${action === 'activate' ? 'Activate' : 'End'} Entire Group`,
+                value: 'group',
+                variant: 'contained',
+              },
+            ],
+          });
+          if (!result) return;
+          scope = result;
+        }
+
+        const newState = action === 'activate' ? 'Active' : 'Ended';
+
+        if (action === 'end') {
+          if (scope === 'single') {
+            if (booking?.borrowed_items && booking.borrowed_items.length > 0) {
+              const lowercasedItems = booking.borrowed_items.map((item: string) => item.toLowerCase());
+              const itemsList = lowercasedItems.join(', ');
+              const lastIndex = itemsList.lastIndexOf(', ');
+              const formattedList =
+                lastIndex !== -1
+                  ? itemsList.substring(0, lastIndex) + ' and ' + itemsList.substring(lastIndex + 2)
+                  : itemsList;
+
+              const verb = lowercasedItems.length === 1 ? 'Is' : 'Are';
+              const returned = await confirm({
+                title: 'Confirm Return',
+                description: `${verb} ${formattedList} returned?`,
+                confirmText: 'Yes',
+                cancelText: 'No',
+              });
+              if (!returned) return;
+            }
+
+            if (now < bookingEnd) {
+              // End-before-start deletes; mid-session end truncates end_time.
+              if (now <= bookingStart) {
+                const { error } = await deleteBooking(bookingId);
+                if (error) throw error;
+                setRefreshGridTrigger((prev) => prev + 1);
+                showToast('Deleted', 'Booking deleted (ended before start time)', 'info');
+                return;
+              } else {
+                const newEndTime = format(now, 'HH:mm:ss');
+                const { error } = await updateBooking(bookingId, { state: newState, end_time: newEndTime });
+                if (error) throw error;
+                setRefreshGridTrigger((prev) => prev + 1);
+
+                await logEvent('state_change', {
+                  type: logType,
+                  state: 'active_to_ended',
+                  time: isSameDay(exactNow, bookingEnd) ? differenceInMinutes(exactNow, bookingEnd) : 1000,
+                });
+
+                showToast('Success', `Booking ended early at ${format(now, 'HH:mm')}`, 'success');
+                return;
+              }
+            } else {
+              const { error } = await updateBooking(bookingId, { state: newState });
               if (error) throw error;
+              setRefreshGridTrigger((prev) => prev + 1);
 
               await logEvent('state_change', {
                 type: logType,
@@ -320,12 +337,14 @@ export function useBookingSchedule() {
                 time: isSameDay(exactNow, bookingEnd) ? differenceInMinutes(exactNow, bookingEnd) : 1000,
               });
 
-              showToast('Success', `Booking ended early at ${format(now, 'HH:mm')}`, 'success');
+              showToast('Success', 'Booking ended', 'success');
               return;
             }
           } else {
-            const { error } = await updateBooking(bookingId, { state: newState });
+            // Group end only updates state, not individual timings.
+            const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
             if (error) throw error;
+            setRefreshGridTrigger((prev) => prev + 1);
 
             await logEvent('state_change', {
               type: logType,
@@ -333,63 +352,55 @@ export function useBookingSchedule() {
               time: isSameDay(exactNow, bookingEnd) ? differenceInMinutes(exactNow, bookingEnd) : 1000,
             });
 
-            showToast('Success', 'Booking ended', 'success');
+            showToast('Success', `Group ended`, 'success');
             return;
           }
-        } else {
-          // Group end only updates state, not individual timings.
+        }
+
+        if (scope === 'group') {
           const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
           if (error) throw error;
+          setRefreshGridTrigger((prev) => prev + 1);
 
           await logEvent('state_change', {
             type: logType,
-            state: 'active_to_ended',
-            time: isSameDay(exactNow, bookingEnd) ? differenceInMinutes(exactNow, bookingEnd) : 1000,
+            state: 'reserved_to_active',
+            time: isSameDay(exactNow, bookingStart) ? differenceInMinutes(exactNow, bookingStart) : 1000,
           });
 
-          showToast('Success', `Group ended`, 'success');
-          return;
+          showToast('Success', `Group ${newState.toLowerCase()}`, 'success');
+        } else {
+          const { error } = await updateBooking(bookingId, { state: newState });
+          if (error) throw error;
+          setRefreshGridTrigger((prev) => prev + 1);
+
+          await logEvent('state_change', {
+            type: logType,
+            state: 'reserved_to_active',
+            time: isSameDay(exactNow, bookingStart) ? differenceInMinutes(exactNow, bookingStart) : 1000,
+          });
+          showToast('Success', `Booking ${newState.toLowerCase()}`, 'success');
         }
+      } catch (err: any) {
+        console.error('Quick action failed', err);
+        showToast('Error', 'Failed to update booking', 'error');
       }
+    },
+    [confirm, showToast],
+  );
 
-      if (scope === 'group') {
-        const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
-        if (error) throw error;
-
-        await logEvent('state_change', {
-          type: logType,
-          state: 'reserved_to_active',
-          time: isSameDay(exactNow, bookingStart) ? differenceInMinutes(exactNow, bookingStart) : 1000,
-        });
-
-        showToast('Success', `Group ${newState.toLowerCase()}`, 'success');
-      } else {
-        const { error } = await updateBooking(bookingId, { state: newState });
-        if (error) throw error;
-
-        await logEvent('state_change', {
-          type: logType,
-          state: 'reserved_to_active',
-          time: isSameDay(exactNow, bookingStart) ? differenceInMinutes(exactNow, bookingStart) : 1000,
-        });
-        showToast('Success', `Booking ${newState.toLowerCase()}`, 'success');
-      }
-    } catch (err: any) {
-      console.error('Quick action failed', err);
-      showToast('Error', 'Failed to update booking', 'error');
-    }
-  };
+  const handleSearchToggle = useCallback(() => {
+    setInitialSearchFilter(null);
+    setIsSearchOpen((prev) => !prev);
+  }, []);
 
   useEffect(() => {
     setHeaderContent(
       <TopToolbar
         selectedDate={selectedDate}
-        onDateChange={setSelectedDate}
+        onDateChange={selectDate}
         onBookClick={handleBookClick}
-        onSearchClick={() => {
-          setInitialSearchFilter(null);
-          setIsSearchOpen((prev) => !prev);
-        }}
+        onSearchClick={handleSearchToggle}
         currentUser={currentUser}
         onUserChange={setCurrentUser}
         lateCount={statusCounts.late}
@@ -398,7 +409,16 @@ export function useBookingSchedule() {
       />,
     );
     return () => setHeaderContent(null);
-  }, [selectedDate, currentUser, setHeaderContent, handleBookClick, statusCounts, handleFilterClick]);
+  }, [
+    selectedDate,
+    selectDate,
+    currentUser,
+    setHeaderContent,
+    handleBookClick,
+    handleSearchToggle,
+    statusCounts,
+    handleFilterClick,
+  ]);
   return {
     selectedDate,
     currentUser,
@@ -424,6 +444,9 @@ export function useBookingSchedule() {
     setCreationStartTime,
     rooms,
     courses,
+    openingHours,
+    scheduleBookings,
+    setScheduleBookings,
     handleBookingSelect,
     handleCellClick,
     handleBookingClick,

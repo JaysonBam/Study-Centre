@@ -44,9 +44,17 @@ type Props = {
   currentUser?: User;
   onToggle: () => void;
   onSignOut?: () => void;
+  onPrefetchRoute?: (path: string) => void;
 };
 
-export default function Sidebar({ open, drawerWidth = 280, currentUser, onToggle, onSignOut }: Props) {
+export default function Sidebar({
+  open,
+  drawerWidth = 280,
+  currentUser,
+  onToggle,
+  onSignOut,
+  onPrefetchRoute,
+}: Props) {
   const layout = useLayout();
   const finalOpen = open === undefined ? layout.open : open;
   const finalDrawerWidth = drawerWidth === undefined ? layout.drawerWidth : drawerWidth;
@@ -123,6 +131,8 @@ export default function Sidebar({ open, drawerWidth = 280, currentUser, onToggle
             <ListItemButton
               selected={location.pathname === item.path}
               onClick={() => navigate(item.path)}
+              onMouseEnter={() => onPrefetchRoute?.(item.path)}
+              onFocus={() => onPrefetchRoute?.(item.path)}
               sx={{ px: 2.5 }}
             >
               <ListItemIcon sx={{ minWidth: 0, mr: 3 }}>{item.icon}</ListItemIcon>

@@ -144,14 +144,26 @@ const getDesignTokens = (mode: ColorMode) => ({
 
 export function CustomThemeProvider({ children }: { children: ReactNode }) {
   const prefersDarkMode = useMediaQuery('(prefers-color-scheme: dark)');
-  const [mode, setMode] = useState<ColorMode>('light');
+  const [mode, setMode] = useState<ColorMode>(() => {
+    try {
+      const savedMode = localStorage.getItem('booking-theme-mode') as ColorMode | null;
+      if (savedMode === 'light' || savedMode === 'dark') return savedMode;
+      if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+        return 'dark';
+      }
+    } catch {
+      // Fall back to light mode when storage is unavailable.
+    }
+    return 'light';
+  });
 
   useEffect(() => {
-    const savedMode = localStorage.getItem('booking-theme-mode') as ColorMode | null;
-
-    if (savedMode) {
-      setMode(savedMode);
-    } else {
+    try {
+      const savedMode = localStorage.getItem('booking-theme-mode') as ColorMode | null;
+      if (!savedMode) {
+        setMode(prefersDarkMode ? 'dark' : 'light');
+      }
+    } catch {
       setMode(prefersDarkMode ? 'dark' : 'light');
     }
   }, [prefersDarkMode]);

@@ -1,4 +1,4 @@
-import { styled } from '@mui/material/styles';
+import { styled, alpha } from '@mui/material/styles';
 import { TableCell, TableContainer, Box, Paper, Toolbar } from '@mui/material';
 
 export const StyledPageContainer = styled(Box)(({ theme }) => ({
@@ -33,6 +33,20 @@ export const StyledTableContainer = styled(TableContainer)(({ theme }) => ({
   overflow: 'auto',
   border: `1px solid ${theme.palette.divider}`,
   borderRadius: theme.shape.borderRadius,
+  '& td.booking-empty-cell': {
+    padding: theme.spacing(0.5),
+    cursor: 'pointer',
+    position: 'relative',
+    border: `1px solid ${theme.palette.divider}`,
+    height: '30px',
+    boxSizing: 'border-box',
+  },
+  '& tr[data-current-row="true"] td.booking-empty-cell': {
+    backgroundColor: theme.palette.action.selected,
+  },
+  '& td.booking-empty-cell:hover': {
+    backgroundColor: theme.palette.action.hover,
+  },
   '&::-webkit-scrollbar': {
     width: '12px',
     height: '32px',
@@ -61,6 +75,12 @@ export const StyledHeaderCell = styled(TableCell)(({ theme }) => ({
   textAlign: 'center',
   padding: theme.spacing(1),
   minWidth: '60px',
+  verticalAlign: 'bottom',
+  '&[data-hovered="true"]': {
+    color: theme.palette.primary.main,
+    boxShadow: `0 4px 8px ${alpha(theme.palette.primary.main, 0.12)}`,
+    zIndex: 20,
+  },
 }));
 
 export const StyledTimeCell = styled(TableCell)(({ theme }) => ({
@@ -69,10 +89,19 @@ export const StyledTimeCell = styled(TableCell)(({ theme }) => ({
   backgroundColor: theme.palette.background.paper,
   zIndex: 11,
   borderRight: `1px solid ${theme.palette.divider}`,
-  fontWeight: 'bold',
+  fontWeight: 'normal',
   textAlign: 'center',
   padding: theme.spacing(1),
   width: '50px',
+  '&[data-current-row="true"]': {
+    color: theme.palette.secondary.main,
+    fontWeight: 'bold',
+  },
+  '&[data-hovered="true"]': {
+    color: theme.palette.primary.main,
+    boxShadow: `0 4px 8px ${alpha(theme.palette.primary.main, 0.12)}`,
+    zIndex: 21,
+  },
 }));
 
 export const StyledCornerCell = styled(TableCell)(({ theme }) => ({

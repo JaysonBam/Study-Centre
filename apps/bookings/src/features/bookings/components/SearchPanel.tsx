@@ -1,5 +1,6 @@
+import type { GridBookingView } from '../components/BookingCell';
 import { searchBookingsForDate } from '@/api/bookings';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
 import {
   IconButton,
@@ -11,7 +12,8 @@ import {
   Chip,
   CircularProgress,
 } from '@mui/material';
-import { Search as SearchIcon, Close as CloseIcon } from '@mui/icons-material';
+import SearchIcon from '@mui/icons-material/Search';
+import CloseIcon from '@mui/icons-material/Close';
 import { StyledSearchPanel } from './styles';
 import { useNow } from '../context/NowContext';
 import { getBookingSoftState } from '../model/helpers';
@@ -23,6 +25,8 @@ interface SearchPanelProps {
   onBookingSelect?: (bookingId: string) => void;
   showToast?: (title: string, description: string, severity?: 'success' | 'error' | 'info') => void;
   initialFilter?: 'late' | 'overdue' | null;
+  scheduleBookings?: GridBookingView[];
+  rooms?: Array<{ id: string; name: string }>;
 }
 
 export const SearchPanel: React.FC<SearchPanelProps> = ({
@@ -32,6 +36,8 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   onBookingSelect,
   showToast = () => {},
   initialFilter = null,
+  scheduleBookings,
+  rooms,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [bookings, setBookings] = useState<any[]>([]);
@@ -39,63 +45,95 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   const { currentTime } = useNow();
   const [filter, setFilter] = useState<'all' | 'Active' | 'Reserved' | 'Ended' | 'late' | 'overdue'>('all');
 
+  const dateStr = format(selectedDate, 'yyyy-MM-dd');
+
+  const hydratedScheduleBookings = useMemo(() => {
+    if (!scheduleBookings || scheduleBookings.length === 0) return null;
+    const roomNameById = new Map((rooms || []).map((room) => [String(room.id), room.name]));
+    const sameDay = scheduleBookings.filter((booking) => booking.booking_day === dateStr);
+    if (sameDay.length === 0) return null;
+    return sameDay.map((booking) => ({
+      id: booking.id,
+      room_id: booking.room_id,
+      start_time: booking.raw_start_time ?? booking.start_time.split('T')[1] ?? booking.start_time,
+      end_time: booking.raw_end_time ?? booking.end_time.split('T')[1] ?? booking.end_time,
+      state: booking.state,
+      student_numbers: booking.student_numbers ?? '',
+      booked_by: booking.booked_by,
+      booking_day: booking.booking_day,
+      rooms: { name: roomNameById.get(String(booking.room_id)) || `Room ${booking.room_id}` },
+    }));
+  }, [scheduleBookings, rooms, dateStr]);
+
+  const hydratedScheduleBookingsRef = React.useRef(hydratedScheduleBookings);
+  hydratedScheduleBookingsRef.current = hydratedScheduleBookings;
+
   useEffect(() => {
-    if (isOpen) {
-      if (initialFilter) {
-        setFilter(initialFilter);
-      }
-      fetchBookings();
-    } else {
+    if (!isOpen) {
       setFilter('all');
       setSearchQuery('');
+      return;
     }
-  }, [isOpen, selectedDate, initialFilter]);
+    if (initialFilter) {
+      setFilter(initialFilter);
+    }
 
-  const fetchBookings = async () => {
-    setLoading(true);
-    const dateStr = format(selectedDate, 'yyyy-MM-dd');
-    const { data, error } = await searchBookingsForDate(dateStr);
-
-    if (error) {
-      console.error('Search error', error);
-      showToast('Error', 'Failed to search bookings', 'error');
+    let cancelled = false;
+    const initialRows = hydratedScheduleBookingsRef.current;
+    if (initialRows) {
+      setBookings(initialRows);
+      setLoading(false);
     } else {
-      setBookings(data || []);
+      setLoading(true);
     }
-    setLoading(false);
-  };
 
-  const filteredBookings = bookings.filter((booking) => {
-    if (currentTime) {
-      const bStart = `${booking.booking_day}T${booking.start_time}`;
-      const bEnd = `${booking.booking_day}T${booking.end_time}`;
-      booking.start_time_iso = bStart;
-      booking.end_time_iso = bEnd;
-    }
-    let matchesSearch = true;
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      const studentNumbers = booking.student_numbers?.toLowerCase() || '';
-      const bookedBy = booking.booked_by?.toLowerCase() || '';
-      const roomName = booking.rooms?.name?.toLowerCase() || '';
-      matchesSearch = studentNumbers.includes(query) || bookedBy.includes(query) || roomName.includes(query);
-    }
-    let matchesFilter = true;
-    if (filter !== 'all') {
-      if (filter === 'late' || filter === 'overdue') {
-        const mockBooking = {
-          state: booking.state,
-          start_time: booking.start_time_iso,
-          end_time: booking.end_time_iso,
-        };
-        const soft = getBookingSoftState(mockBooking, currentTime || new Date());
-        matchesFilter = soft === filter;
+    const fetchBookings = async () => {
+      const { data, error } = await searchBookingsForDate(dateStr);
+      if (cancelled) return;
+      if (error) {
+        console.error('Search error', error);
+        showToast('Error', 'Failed to search bookings', 'error');
       } else {
-        matchesFilter = booking.state === filter;
+        setBookings(data || []);
       }
-    }
-    return matchesSearch && matchesFilter;
-  });
+      setLoading(false);
+    };
+
+    void fetchBookings();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, dateStr, initialFilter, showToast]);
+
+  const filteredBookings = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    const now = currentTime || new Date();
+    return bookings.filter((booking) => {
+      if (query) {
+        const studentNumbers = booking.student_numbers?.toLowerCase() || '';
+        const bookedBy = booking.booked_by?.toLowerCase() || '';
+        const roomName = booking.rooms?.name?.toLowerCase() || '';
+        if (!studentNumbers.includes(query) && !bookedBy.includes(query) && !roomName.includes(query)) {
+          return false;
+        }
+      }
+      if (filter !== 'all') {
+        if (filter === 'late' || filter === 'overdue') {
+          const soft = getBookingSoftState(
+            {
+              state: booking.state,
+              start_time: `${booking.booking_day}T${booking.start_time}`,
+              end_time: `${booking.booking_day}T${booking.end_time}`,
+            },
+            now,
+          );
+          return soft === filter;
+        }
+        return booking.state === filter;
+      }
+      return true;
+    });
+  }, [bookings, searchQuery, filter, currentTime]);
 
   const handleFilterClick = (newFilter: typeof filter) => {
     setFilter((prev) => (prev === newFilter ? 'all' : newFilter));

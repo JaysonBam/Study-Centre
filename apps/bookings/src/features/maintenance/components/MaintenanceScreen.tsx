@@ -32,6 +32,7 @@ const MAINTENANCE_ISSUES = [
 
 export default function MaintenancePage() {
   const { setHeaderContent } = useLayout();
+  const [saving, setSaving] = useState(false);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -91,16 +92,17 @@ export default function MaintenancePage() {
       newLabels = [...currentLabels, fullLabel];
     }
 
-    setRooms(rooms.map((r) => (r.id === roomId ? { ...r, dynamic_labels: newLabels } : r)));
-
+    setSaving(true);
     try {
       const { error } = await updateRoomLabels(roomId, { dynamic_labels: newLabels });
 
       if (error) throw error;
+      setRooms(rooms.map((r) => (r.id === roomId ? { ...r, dynamic_labels: newLabels } : r)));
     } catch (error) {
       console.error('Error updating room:', error);
       showMessage('Failed to update room', 'error');
-      setRooms(rooms.map((r) => (r.id === roomId ? { ...r, dynamic_labels: currentLabels } : r)));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -257,6 +259,7 @@ export default function MaintenancePage() {
                       return (
                         <Button
                           key={issue.label}
+                          disabled={saving}
                           variant={isChecked ? 'contained' : 'outlined'}
                           color={isChecked ? issue.color : 'inherit'}
                           onClick={() => toggleIssue(room.id, issue.label, issue.emoji)}

@@ -9,7 +9,9 @@ import {
   TextFieldProps,
   Typography,
 } from '@mui/material';
-import { CalendarMonth, ChevronLeft, ChevronRight } from '@mui/icons-material';
+import CalendarMonth from '@mui/icons-material/CalendarMonth';
+import ChevronLeft from '@mui/icons-material/ChevronLeft';
+import ChevronRight from '@mui/icons-material/ChevronRight';
 import {
   addDays,
   addMonths,
@@ -55,11 +57,14 @@ export function DateInput({
   const titleId = React.useId();
   const fieldName = inputProps?.['aria-label'] || (typeof label === 'string' ? label : 'date');
   const invalid = !!draft && !parseBookingDate(draft);
-  const month = startOfMonth(focusedDay);
-  const days = eachDayOfInterval({
-    start: startOfWeek(month, { weekStartsOn: 1 }),
-    end: endOfWeek(endOfMonth(month), { weekStartsOn: 1 }),
-  });
+  const isOpen = Boolean(anchor);
+  const month = isOpen ? startOfMonth(focusedDay) : null;
+  const days = month
+    ? eachDayOfInterval({
+        start: startOfWeek(month, { weekStartsOn: 1 }),
+        end: endOfWeek(endOfMonth(month), { weekStartsOn: 1 }),
+      })
+    : [];
   const focusDayButton = () =>
     calendarRef.current?.querySelector<HTMLButtonElement>('[data-calendar-focus="true"]')?.focus();
   const openCalendar = (element: HTMLElement) => {
@@ -138,90 +143,92 @@ export function DateInput({
           ),
         }}
       />
-      <Popover
-        open={!!anchor}
-        anchorEl={anchor}
-        onClose={closeCalendar}
-        disableRestoreFocus
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-        TransitionProps={{ onEntered: focusDayButton }}
-        PaperProps={{
-          role: 'dialog',
-          'aria-label': `Choose ${fieldName}`,
-          sx: { p: 2, width: 300, maxWidth: 'calc(100vw - 32px)' },
-        }}
-      >
-        <Box display="flex" alignItems="center" justifyContent="space-between" mb={1}>
-          <IconButton aria-label="Previous month" onClick={() => setFocusedDay(addMonths(focusedDay, -1))}>
-            <ChevronLeft />
-          </IconButton>
-          <Typography id={titleId} variant="subtitle1" fontWeight={600} aria-live="polite">
-            {format(month, 'MMMM yyyy')}
-          </Typography>
-          <IconButton aria-label="Next month" onClick={() => setFocusedDay(addMonths(focusedDay, 1))}>
-            <ChevronRight />
-          </IconButton>
-        </Box>
-        <Box ref={calendarRef} role="grid" aria-labelledby={titleId}>
-          <Box role="row" display="grid" gridTemplateColumns="repeat(7, 1fr)">
-            {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day) => (
-              <Typography
-                key={day}
-                role="columnheader"
-                aria-label={day}
-                align="center"
-                variant="caption"
-                color="text.secondary"
-              >
-                {day.slice(0, 2)}
-              </Typography>
+      {isOpen && month && (
+        <Popover
+          open={isOpen}
+          anchorEl={anchor}
+          onClose={closeCalendar}
+          disableRestoreFocus
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          TransitionProps={{ onEntered: focusDayButton }}
+          PaperProps={{
+            role: 'dialog',
+            'aria-label': `Choose ${fieldName}`,
+            sx: { p: 2, width: 300, maxWidth: 'calc(100vw - 32px)' },
+          }}
+        >
+          <Box display="flex" alignItems="center" justifyContent="space-between" mb={1}>
+            <IconButton aria-label="Previous month" onClick={() => setFocusedDay(addMonths(focusedDay, -1))}>
+              <ChevronLeft />
+            </IconButton>
+            <Typography id={titleId} variant="subtitle1" fontWeight={600} aria-live="polite">
+              {format(month, 'MMMM yyyy')}
+            </Typography>
+            <IconButton aria-label="Next month" onClick={() => setFocusedDay(addMonths(focusedDay, 1))}>
+              <ChevronRight />
+            </IconButton>
+          </Box>
+          <Box ref={calendarRef} role="grid" aria-labelledby={titleId}>
+            <Box role="row" display="grid" gridTemplateColumns="repeat(7, 1fr)">
+              {['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map((day) => (
+                <Typography
+                  key={day}
+                  role="columnheader"
+                  aria-label={day}
+                  align="center"
+                  variant="caption"
+                  color="text.secondary"
+                >
+                  {day.slice(0, 2)}
+                </Typography>
+              ))}
+            </Box>
+            {Array.from({ length: days.length / 7 }, (_, week) => (
+              <Box role="row" key={week} display="grid" gridTemplateColumns="repeat(7, 1fr)">
+                {days.slice(week * 7, week * 7 + 7).map((day) => {
+                  const selected = !!value && isSameDay(day, parseISO(value));
+                  const focused = isSameDay(day, focusedDay);
+                  return (
+                    <Box role="gridcell" aria-selected={selected} key={format(day, 'yyyy-MM-dd')}>
+                      <Button
+                        aria-label={format(day, 'd MMMM yyyy')}
+                        aria-current={isSameDay(day, new Date()) ? 'date' : undefined}
+                        data-calendar-focus={focused}
+                        tabIndex={focused ? 0 : -1}
+                        variant={selected ? 'contained' : 'text'}
+                        color={isSameMonth(day, month) ? 'primary' : 'inherit'}
+                        sx={{
+                          minWidth: 0,
+                          width: '100%',
+                          height: 36,
+                          p: 0,
+                          opacity: isSameMonth(day, month) ? 1 : 0.55,
+                        }}
+                        onKeyDown={(event) => handleCalendarKey(event, day)}
+                        onClick={() => {
+                          change(format(day, 'dd/MM/yyyy'));
+                          setTouched(false);
+                          closeCalendar();
+                        }}
+                      >
+                        {format(day, 'd')}
+                      </Button>
+                    </Box>
+                  );
+                })}
+              </Box>
             ))}
           </Box>
-          {Array.from({ length: days.length / 7 }, (_, week) => (
-            <Box role="row" key={week} display="grid" gridTemplateColumns="repeat(7, 1fr)">
-              {days.slice(week * 7, week * 7 + 7).map((day) => {
-                const selected = !!value && isSameDay(day, parseISO(value));
-                const focused = isSameDay(day, focusedDay);
-                return (
-                  <Box role="gridcell" aria-selected={selected} key={format(day, 'yyyy-MM-dd')}>
-                    <Button
-                      aria-label={format(day, 'd MMMM yyyy')}
-                      aria-current={isSameDay(day, new Date()) ? 'date' : undefined}
-                      data-calendar-focus={focused}
-                      tabIndex={focused ? 0 : -1}
-                      variant={selected ? 'contained' : 'text'}
-                      color={isSameMonth(day, month) ? 'primary' : 'inherit'}
-                      sx={{
-                        minWidth: 0,
-                        width: '100%',
-                        height: 36,
-                        p: 0,
-                        opacity: isSameMonth(day, month) ? 1 : 0.55,
-                      }}
-                      onKeyDown={(event) => handleCalendarKey(event, day)}
-                      onClick={() => {
-                        change(format(day, 'dd/MM/yyyy'));
-                        setTouched(false);
-                        closeCalendar();
-                      }}
-                    >
-                      {format(day, 'd')}
-                    </Button>
-                  </Box>
-                );
-              })}
-            </Box>
-          ))}
-        </Box>
-        <Box display="flex" justifyContent="space-between" mt={1}>
-          <Button size="small" onClick={() => moveFocus(new Date())}>
-            Today
-          </Button>
-          <Button size="small" onClick={closeCalendar}>
-            Close calendar
-          </Button>
-        </Box>
-      </Popover>
+          <Box display="flex" justifyContent="space-between" mt={1}>
+            <Button size="small" onClick={() => moveFocus(new Date())}>
+              Today
+            </Button>
+            <Button size="small" onClick={closeCalendar}>
+              Close calendar
+            </Button>
+          </Box>
+        </Popover>
+      )}
     </>
   );
 }
