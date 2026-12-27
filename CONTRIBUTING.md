@@ -5,7 +5,7 @@ This guide applies to contributors working directly or with coding assistants. S
 ## Setup
 
 1. Install Node.js 24.13+ within Node 24 and npm 11.
-2. Run `npm ci` at the repository root.
+2. Run `npm ci` at the root of each new worktree and wait for it to finish before running checks. If Windows reports that `tsc` is not recognized, use the root npm scripts after installation. They resolve the local compiler.
 3. Copy the relevant application's `.env.example` to `.env`. Keep actual configuration private. Each app reads its own environment; there is no shared frontend `.env`.
 4. Run `npm run dev:<application>` using the names in the root README. Separate ports allow all four websites to run together.
 
@@ -24,6 +24,7 @@ Run these from the root:
 | `npm run test:performance` | Printing API/cache/Gmail regression with fixtures |
 | `npm run test:browser` | Booking browser tests using simulated service responses |
 | `npm run lint` | ESLint regression gate against the verified migration baseline |
+| `npm run lint -- bookings` | Same baseline check for Bookings alone. Substitute `availability`, `hexforge` or `printing-status` for another web app. |
 | `npm run lint:strict` | Full ESLint output, including existing errors |
 | `npm run build` | All four websites and helper compilation |
 | `npm run check:public` | Common sensitive-file and literal checks |

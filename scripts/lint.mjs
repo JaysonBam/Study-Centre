@@ -3,11 +3,18 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
+const apps = ['availability', 'bookings', 'hexforge', 'printing-status'];
+const targets = process.argv.slice(2);
+if (targets.length > 1 || targets.some((app) => !apps.includes(app))) {
+  console.error(`Usage: npm run lint -- [${apps.join('|')}]`);
+  process.exit(1);
+}
+
 const root = fileURLToPath(new URL('../', import.meta.url));
 const baseline = JSON.parse(await readFile(new URL('./lint-baseline.json', import.meta.url), 'utf8'));
 let newErrors = 0;
 
-for (const app of ['availability', 'bookings', 'hexforge', 'printing-status']) {
+for (const app of targets.length ? targets : apps) {
   const directory = path.join(root, 'apps', app);
   const require = createRequire(path.join(directory, 'package.json'));
   const { ESLint } = require('eslint');
