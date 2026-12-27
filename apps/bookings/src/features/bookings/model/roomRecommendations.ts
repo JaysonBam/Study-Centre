@@ -124,6 +124,14 @@ export function rankRooms<T extends RoomCandidate>(
     duration % 30 !== 0
   )
     return [];
+  const bookingsByRoom = new Map<string, RoomBooking[]>();
+  for (const booking of bookings) {
+    const key = String(booking.room_id);
+    const group = bookingsByRoom.get(key);
+    if (group) group.push(booking);
+    else bookingsByRoom.set(key, [booking]);
+  }
+
   return rooms
     .filter((room) => room.is_available !== false && (room.max_people ?? 0) >= groupSize)
     .map((room) => {
@@ -132,7 +140,7 @@ export function rankRooms<T extends RoomCandidate>(
         room,
         fit: groupSize >= min ? min : -min,
         issues: (room.dynamic_labels ?? []).length,
-        ...getRoomAvailability(room.id, bookings, request),
+        ...getRoomAvailability(room.id, bookingsByRoom.get(String(room.id)) ?? [], request),
       };
     })
     .filter((room) => room.minutesAvailable >= 30)
