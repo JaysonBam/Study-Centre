@@ -2,13 +2,40 @@ export type AllowedGmailRequest = {
   method: 'GET' | 'POST';
   operation: 'gmail_read' | 'gmail_write' | 'gmail_attachment';
   limit: number;
+  batch?: boolean;
 };
+
+export const MAX_GMAIL_THREAD_BATCH_SIZE = 25;
 
 const idPattern = /^[A-Za-z0-9_-]{1,1024}$/;
 const pageTokenPattern = /^[-A-Za-z0-9_+/=]{1,1024}$/;
 
 const hasOnlyParams = (url: URL, allowed: string[]) =>
   [...url.searchParams.keys()].every((key) => allowed.includes(key));
+
+export const parseGmailThreadBatchRequest = (rawBody: string): string[] | null => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (keys.length !== 1 || keys[0] !== 'ids' || !Array.isArray(record.ids)) return null;
+  if (record.ids.length === 0 || record.ids.length > MAX_GMAIL_THREAD_BATCH_SIZE) return null;
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const id of record.ids) {
+    if (typeof id !== 'string' || !idPattern.test(id)) return null;
+    if (!seen.has(id)) {
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+  }
+  return uniqueIds;
+};
 
 export const classifyGmailProxyRequest = (
   path: string,
@@ -37,6 +64,10 @@ export const classifyGmailProxyRequest = (
       && (!page || pageTokenPattern.test(page))) {
       return { method: 'GET', operation: 'gmail_read', limit: 120 };
     }
+  }
+
+  if (method === 'POST' && url.pathname === '/threads/batch' && !url.search) {
+    return { method: 'POST', operation: 'gmail_read', limit: 120, batch: true };
   }
 
   const threadMatch = url.pathname.match(/^\/threads\/([^/]+)$/);

@@ -3,7 +3,10 @@ import test from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classifyGmailProxyRequest } from '../../../../services/printing/supabase/functions/_shared/gmailProxyPolicy.ts';
+import {
+  classifyGmailProxyRequest,
+  parseGmailThreadBatchRequest,
+} from '../../../../services/printing/supabase/functions/_shared/gmailProxyPolicy.ts';
 
 const testDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(testDirectory, '../../../..');
@@ -14,6 +17,8 @@ test('Gmail proxy permits only the operations used by HexForge', () => {
   assert.equal(classifyGmailProxyRequest('/profile', 'GET')?.operation, 'gmail_read');
   assert.equal(classifyGmailProxyRequest('/history?startHistoryId=123&maxResults=500&pageToken=next_1', 'GET')?.operation, 'gmail_read');
   assert.equal(classifyGmailProxyRequest('/threads/thread_1?format=full', 'GET')?.operation, 'gmail_read');
+  assert.equal(classifyGmailProxyRequest('/threads/batch', 'POST')?.operation, 'gmail_read');
+  assert.equal(classifyGmailProxyRequest('/threads/batch', 'POST')?.batch, true);
   assert.equal(classifyGmailProxyRequest('/threads?maxResults=50&q=3d%20print', 'GET')?.operation, 'gmail_read');
   assert.equal(
     classifyGmailProxyRequest('/messages?maxResults=100&q=is%3Aunread&pageToken=next_1', 'GET')?.operation,
@@ -45,6 +50,23 @@ test('Gmail proxy rejects arbitrary hosts, paths, methods, parameters, and overs
   assert.equal(classifyGmailProxyRequest('/messages?maxResults=100&q=x&access_token=secret', 'GET'), null);
   assert.equal(classifyGmailProxyRequest(`/messages?maxResults=100&q=${'x'.repeat(1501)}`, 'GET'), null);
   assert.equal(classifyGmailProxyRequest('/messages/a/attachments/../../profile', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/threads/batch', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/threads/batch?format=full', 'POST'), null);
+});
+
+test('Gmail batch thread request parser enforces id syntax, bounds, and deduplication', () => {
+  assert.deepEqual(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['thread_1', 'thread-2', 'thread_1'] })), [
+    'thread_1',
+    'thread-2',
+  ]);
+  assert.equal(parseGmailThreadBatchRequest('not-json'), null);
+  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: [] })), null);
+  assert.equal(
+    parseGmailThreadBatchRequest(JSON.stringify({ ids: Array.from({ length: 26 }, (_, i) => `t-${i}`) })),
+    null,
+  );
+  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['../profile'] })), null);
+  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['thread_1'], extra: true })), null);
 });
 
 test('Spam inclusion accepts one boolean only on thread listing and retains old request support', () => {

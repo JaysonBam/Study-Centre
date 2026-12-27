@@ -26,132 +26,142 @@ export const applyOptimisticPartTransition = (
   return projects.map((project) => {
     if (project.id !== projectId) return project;
 
+    const nextParts = project.parts.map((part) => {
+      if (part.id !== partId) return part;
+
+      const currentRuns = part.printRuns ?? [];
+      const latestRun = currentRuns[0];
+
+      const setPrintStatus = (printStatus: PrintStatus, extra: Partial<Part> = {}): Part => ({
+        ...part,
+        ...extra,
+        printStatus,
+      });
+
+      switch (action) {
+        case 'VERIFY_PART':
+          return setPrintStatus('VERIFIED', { checkedBy: technicianName });
+        case 'UNVERIFY_PART':
+          return setPrintStatus('DRAFT', { checkedBy: '' });
+        case 'MARK_PART_READY':
+          return setPrintStatus('READY');
+        case 'START_PRINT':
+          return setPrintStatus('PRINTING', {
+            printerName: machineName,
+            startedBy: technicianName,
+            printRuns: [
+              {
+                id: -Date.now(),
+                part_id: part.id,
+                project_id: project.id,
+                machine_name: machineName || null,
+                started_by: technicianName,
+                started_at: now,
+                outcome: null,
+              },
+              ...currentRuns.map(clonePrintRun),
+            ],
+          });
+        case 'FINISH_PRINT':
+          return setPrintStatus('PRINTED', {
+            removedBy: technicianName,
+            printRuns:
+              currentRuns.length > 0
+                ? [
+                    {
+                      ...clonePrintRun(latestRun),
+                      ended_by: technicianName,
+                      finished_at: now,
+                      outcome: 'PRINTED',
+                    },
+                    ...currentRuns.slice(1).map(clonePrintRun),
+                  ]
+                : currentRuns,
+          });
+        case 'FAIL_PRINT':
+          return setPrintStatus('FAILED', {
+            printRuns:
+              currentRuns.length > 0
+                ? [
+                    {
+                      ...clonePrintRun(latestRun),
+                      ended_by: technicianName,
+                      failed_at: now,
+                      failure_reason: reason ?? null,
+                      outcome: 'FAILED',
+                    },
+                    ...currentRuns.slice(1).map(clonePrintRun),
+                  ]
+                : currentRuns,
+          });
+        case 'SEND_TO_POST_PROCESSING':
+          return setPrintStatus('POST_PROCESSING');
+        case 'MARK_PRINTED_READY':
+          return setPrintStatus('PRINTED');
+        case 'COLLECT_PART':
+          return setPrintStatus('COLLECTED', { collectedBy: technicianName, collectedAt: now });
+        case 'RETURN_FOR_REPRINT':
+          return setPrintStatus('READY', {
+            printerName: undefined,
+            startedBy: undefined,
+            removedBy: undefined,
+            collectedBy: undefined,
+            collectedByStudentNumber: undefined,
+            collectedAt: undefined,
+          });
+        case 'REQUEUE_PART':
+          return setPrintStatus('READY', {
+            printerName: undefined,
+            startedBy: undefined,
+            removedBy: technicianName,
+            printRuns:
+              currentRuns.length > 0
+                ? [
+                    {
+                      ...clonePrintRun(latestRun),
+                      ended_by:
+                        latestRun && !latestRun.finished_at && !latestRun.failed_at
+                          ? technicianName
+                          : latestRun?.ended_by,
+                      failed_at:
+                        latestRun && !latestRun.finished_at && !latestRun.failed_at
+                          ? now
+                          : latestRun?.failed_at,
+                      failure_reason:
+                        latestRun && !latestRun.finished_at && !latestRun.failed_at
+                          ? (reason ?? latestRun.failure_reason ?? 'Requeued before completion.')
+                          : latestRun?.failure_reason,
+                      outcome:
+                        latestRun && !latestRun.finished_at && !latestRun.failed_at
+                          ? 'FAILED'
+                          : latestRun?.outcome,
+                    },
+                    ...currentRuns.slice(1).map(clonePrintRun),
+                  ]
+                : currentRuns,
+          });
+        default:
+          return part;
+      }
+    });
+
+    const projectPatch: Partial<Project> = {};
+    if (action === 'RETURN_FOR_REPRINT') {
+      projectPatch.state = 'IN_PRODUCTION' as ProjectState;
+      projectPatch.archived = false;
+    } else if (action === 'COLLECT_PART' && nextParts.length > 0) {
+      const collectedCount = nextParts.filter((part) => part.printStatus === 'COLLECTED').length;
+      if (collectedCount === nextParts.length) {
+        projectPatch.state = 'CLOSED' as ProjectState;
+      } else if (collectedCount > 0 && project.state === 'READY_FOR_COLLECTION') {
+        projectPatch.state = 'PARTIALLY_COLLECTED' as ProjectState;
+      }
+    }
+
     return {
       ...project,
-      ...(action === 'RETURN_FOR_REPRINT'
-        ? {
-            state: 'IN_PRODUCTION' as ProjectState,
-            archived: false,
-          }
-        : {}),
-      parts: project.parts.map((part) => {
-        if (part.id !== partId) return part;
-
-        const currentRuns = part.printRuns ?? [];
-        const latestRun = currentRuns[0];
-
-        const setPrintStatus = (printStatus: PrintStatus, extra: Partial<Part> = {}): Part => ({
-          ...part,
-          ...extra,
-          printStatus,
-        });
-
-        switch (action) {
-          case 'VERIFY_PART':
-            return setPrintStatus('VERIFIED', { checkedBy: technicianName });
-          case 'UNVERIFY_PART':
-            return setPrintStatus('DRAFT', { checkedBy: '' });
-          case 'MARK_PART_READY':
-            return setPrintStatus('READY');
-          case 'START_PRINT':
-            return setPrintStatus('PRINTING', {
-              printerName: machineName,
-              startedBy: technicianName,
-              printRuns: [
-                {
-                  id: -Date.now(),
-                  part_id: part.id,
-                  project_id: project.id,
-                  machine_name: machineName || null,
-                  started_by: technicianName,
-                  started_at: now,
-                  outcome: null,
-                },
-                ...currentRuns.map(clonePrintRun),
-              ],
-            });
-          case 'FINISH_PRINT':
-            return setPrintStatus('PRINTED', {
-              removedBy: technicianName,
-              printRuns:
-                currentRuns.length > 0
-                  ? [
-                      {
-                        ...clonePrintRun(latestRun),
-                        ended_by: technicianName,
-                        finished_at: now,
-                        outcome: 'PRINTED',
-                      },
-                      ...currentRuns.slice(1).map(clonePrintRun),
-                    ]
-                  : currentRuns,
-            });
-          case 'FAIL_PRINT':
-            return setPrintStatus('FAILED', {
-              printRuns:
-                currentRuns.length > 0
-                  ? [
-                      {
-                        ...clonePrintRun(latestRun),
-                        ended_by: technicianName,
-                        failed_at: now,
-                        failure_reason: reason ?? null,
-                        outcome: 'FAILED',
-                      },
-                      ...currentRuns.slice(1).map(clonePrintRun),
-                    ]
-                  : currentRuns,
-            });
-          case 'SEND_TO_POST_PROCESSING':
-            return setPrintStatus('POST_PROCESSING');
-          case 'MARK_PRINTED_READY':
-            return setPrintStatus('PRINTED');
-          case 'COLLECT_PART':
-            return setPrintStatus('COLLECTED', { collectedBy: technicianName, collectedAt: now });
-          case 'RETURN_FOR_REPRINT':
-            return setPrintStatus('READY', {
-              printerName: undefined,
-              startedBy: undefined,
-              removedBy: undefined,
-              collectedBy: undefined,
-              collectedByStudentNumber: undefined,
-              collectedAt: undefined,
-            });
-          case 'REQUEUE_PART':
-            return setPrintStatus('READY', {
-              printerName: undefined,
-              startedBy: undefined,
-              removedBy: technicianName,
-              printRuns:
-                currentRuns.length > 0
-                  ? [
-                      {
-                        ...clonePrintRun(latestRun),
-                        ended_by:
-                          latestRun && !latestRun.finished_at && !latestRun.failed_at
-                            ? technicianName
-                            : latestRun?.ended_by,
-                        failed_at:
-                          latestRun && !latestRun.finished_at && !latestRun.failed_at
-                            ? now
-                            : latestRun?.failed_at,
-                        failure_reason:
-                          latestRun && !latestRun.finished_at && !latestRun.failed_at
-                            ? (reason ?? latestRun.failure_reason ?? 'Requeued before completion.')
-                            : latestRun?.failure_reason,
-                        outcome:
-                          latestRun && !latestRun.finished_at && !latestRun.failed_at
-                            ? 'FAILED'
-                            : latestRun?.outcome,
-                      },
-                      ...currentRuns.slice(1).map(clonePrintRun),
-                    ]
-                  : currentRuns,
-            });
-          default:
-            return part;
-        }
-      }),
+      ...projectPatch,
+      parts: nextParts,
     };
   });
 };
@@ -198,3 +208,60 @@ export const applyOptimisticProjectTransition = (
         return project;
     }
   });
+
+export function rollbackTransition(current: Project, before: Project, partId?: string): Project {
+  if (!partId) {
+    return {
+      ...current,
+      state: before.state,
+      archived: before.archived,
+      printLabel: before.printLabel,
+    };
+  }
+
+  const previous = before.parts.find((part) => part.id === partId);
+  if (!previous) return current;
+
+  const parts = current.parts.map((part) => (part.id === partId ? previous : part));
+  const collectedCount = parts.filter((part) => part.printStatus === 'COLLECTED').length;
+  let nextState = before.state;
+  if (previous.printStatus !== 'COLLECTED') {
+    if (parts.length > 0 && collectedCount === parts.length) {
+      nextState = 'CLOSED';
+    } else if (
+      collectedCount > 0 &&
+      (before.state === 'READY_FOR_COLLECTION' ||
+        before.state === 'PARTIALLY_COLLECTED' ||
+        before.state === 'CLOSED')
+    ) {
+      nextState = 'PARTIALLY_COLLECTED';
+    } else if (
+      collectedCount === 0 &&
+      (before.state === 'PARTIALLY_COLLECTED' || before.state === 'CLOSED')
+    ) {
+      nextState = 'READY_FOR_COLLECTION';
+    }
+  }
+
+  return {
+    ...current,
+    parts,
+    archived: before.archived,
+    state: nextState,
+  };
+}
+
+export function rollbackFieldEdits<T extends object>(
+  current: T,
+  previousValues: Partial<T>,
+  supersededKeys?: ReadonlySet<string>,
+): T {
+  const patch: Partial<T> = {};
+  let changed = false;
+  for (const key of Object.keys(previousValues) as Array<keyof T>) {
+    if (supersededKeys?.has(String(key))) continue;
+    patch[key] = previousValues[key];
+    changed = true;
+  }
+  return changed ? { ...current, ...patch } : current;
+}

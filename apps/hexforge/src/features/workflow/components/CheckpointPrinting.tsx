@@ -6,7 +6,11 @@ import { PartSourceFileButton } from '@/features/local-files/components/PartSour
 import { sourceFileName } from '@/features/local-files/model/sourceFileLink';
 import { useProduction } from '../hooks/useProduction';
 
-export function CheckpointPrinting(props: { project: Project; onAdvanceToCollection?: () => void }) {
+export function CheckpointPrinting(props: {
+  project: Project;
+  onAdvanceToCollection?: () => void;
+  onRevertToProduction?: () => void;
+}) {
   const { project } = props;
   const {
     printers,

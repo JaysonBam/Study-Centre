@@ -11,9 +11,14 @@ import {
 export const useGmailInbox = () => useSyncExternalStore(subscribeGmailInbox, getGmailInboxState);
 
 // Mounted once for the signed-in workspace, including time spent away from Home.
-export const useGmailInboxRefresh = () => {
+export const useGmailInboxRefresh = (options?: { defer?: boolean }) => {
+  const defer = options?.defer ?? false;
   useEffect(() => {
+    if (defer) return;
     void refreshGmailInbox(true);
+  }, [defer]);
+
+  useEffect(() => {
     const check = () => {
       void refreshGmailInbox(true);
     };

@@ -9,10 +9,10 @@ import { analyzeProjectFiles } from '@/features/local-files/actions/projectFileI
 import { type CheckpointReviewProps, hasDraggedFiles } from '../model/partReviewModel';
 
 export function usePartReview(props: CheckpointReviewProps) {
-  const { project, onAdvanceFromLockedReview } = props;
+  const { project, onAdvanceFromLockedReview, onRevertToReview } = props;
   const { transitionProjectState, addExtractedParts, addPart } = useProjects();
 
-  const { getFilamentPrice } = useSettings();
+  const { getFilamentPrice, providedFilamentPricePerGram } = useSettings();
 
   const { requestStaffName } = useStaffActionName();
 
@@ -38,6 +38,8 @@ export function usePartReview(props: CheckpointReviewProps) {
           startPartNumber: project.parts.length + 1,
           getFilamentPrice,
           uploadThumbnail: uploadThumbnailFromBlobUrl,
+          defaultFilamentSource: project.defaultFilamentSource,
+          providedFilamentPricePerGram,
         });
         if (parts.length > 0) await addExtractedParts(project.id, parts);
 
@@ -58,7 +60,15 @@ export function usePartReview(props: CheckpointReviewProps) {
         setLoading(false);
       }
     },
-    [addExtractedParts, getFilamentPrice, project.id, project.parts.length, showMessage],
+    [
+      addExtractedParts,
+      getFilamentPrice,
+      project.defaultFilamentSource,
+      project.id,
+      project.parts.length,
+      providedFilamentPricePerGram,
+      showMessage,
+    ],
   );
 
   const handleFinishReview = async () => {
@@ -121,14 +131,17 @@ export function usePartReview(props: CheckpointReviewProps) {
     }
 
     setAdvancing(true);
-    const result = await transitionProjectState({
+    const transition = transitionProjectState({
       projectId: project.id,
       action: 'COMPLETE_REVIEW',
       technicianName,
     });
+    onAdvanceFromLockedReview?.();
+    const result = await transition;
     setAdvancing(false);
 
     if (!result.ok) {
+      onRevertToReview?.();
       await showMessage({ title: 'Cannot move to quote', messages: result.errors, tone: 'error' });
       return;
     }
@@ -138,7 +151,6 @@ export function usePartReview(props: CheckpointReviewProps) {
     } else {
       notify({ title: 'Review complete', message: 'Project moved to Quote.', tone: 'success' });
     }
-    onAdvanceFromLockedReview?.();
   };
 
   const handleManualAdd = () => {

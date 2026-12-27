@@ -5,8 +5,12 @@ import { useSettings } from '@/features/settings/context/SettingsContext';
 import { useStaffActionName } from '@/features/auth/hooks/useStaffActionName';
 import { useFeedback } from '@/shared/context/FeedbackProvider';
 
-export function useProduction(props: { project: Project; onAdvanceToCollection?: () => void }) {
-  const { project, onAdvanceToCollection } = props;
+export function useProduction(props: {
+  project: Project;
+  onAdvanceToCollection?: () => void;
+  onRevertToProduction?: () => void;
+}) {
+  const { project, onAdvanceToCollection, onRevertToProduction } = props;
   const { transitionPartStatus, transitionProjectState, updatePart } = useProjects();
 
   const { printers, brands } = useSettings();
@@ -85,6 +89,14 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
       setFormErrors(errors);
       if (errors.selectedPrinter) return;
 
+      const existingPart = project.parts.find((part) => part.id === partId);
+      const nextPrimaryBrand = primaryBrand;
+      const nextSecondaryBrand = secondaryBrand || undefined;
+      const brandChanged =
+        (existingPart?.primaryBrand || '') !== nextPrimaryBrand ||
+        (existingPart?.secondaryBrand || undefined) !== nextSecondaryBrand;
+
+      closeAction();
       setPendingAction(`${actionType}:${partId}`);
       const result = await transitionPartStatus({
         projectId: project.id,
@@ -104,12 +116,14 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
         await showMessage({ title: 'Started with warnings', messages: result.warnings, tone: 'warning' });
       }
 
-      updatePart(project.id, partId, {
-        primaryBrand,
-        secondaryBrand: secondaryBrand || undefined,
-      });
-      closeAction();
+      if (brandChanged) {
+        updatePart(project.id, partId, {
+          primaryBrand: nextPrimaryBrand,
+          secondaryBrand: nextSecondaryBrand,
+        });
+      }
     } else if (actionType === 'FINISH') {
+      closeAction();
       setPendingAction(`${actionType}:${partId}`);
       const result = await transitionPartStatus({
         projectId: project.id,
@@ -127,7 +141,6 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
       if (result.warnings && result.warnings.length > 0) {
         await showMessage({ title: 'Finished with warnings', messages: result.warnings, tone: 'warning' });
       }
-      closeAction();
     } else {
       const reason = failureReason.trim();
       const errors = {
@@ -136,6 +149,7 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
       setFormErrors(errors);
       if (errors.failureReason) return;
 
+      closeAction();
       setPendingAction(`${actionType}:${partId}`);
       const result = await transitionPartStatus({
         projectId: project.id,
@@ -150,7 +164,6 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
         await showMessage({ title: 'Print was not failed', messages: result.errors, tone: 'error' });
         return;
       }
-      closeAction();
 
       if (result.warnings && result.warnings.length > 0) {
         await showMessage({ title: 'Failed with warnings', messages: result.warnings, tone: 'warning' });
@@ -192,15 +205,18 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
     const label = values?.printLabel.trim();
 
     setPendingAction('next-stage');
-    const result = await transitionProjectState({
+    const transition = transitionProjectState({
       projectId: project.id,
       action: 'MARK_READY_FOR_COLLECTION',
       technicianName,
       printLabel: label?.trim() || undefined,
     });
+    onAdvanceToCollection?.();
+    const result = await transition;
     setPendingAction(null);
 
     if (!result.ok) {
+      onRevertToProduction?.();
       await showMessage({ title: 'Cannot move to collection', messages: result.errors, tone: 'error' });
       return;
     }
@@ -210,7 +226,6 @@ export function useProduction(props: { project: Project; onAdvanceToCollection?:
     } else {
       notify({ title: 'Ready for collection', message: 'Project moved to Collection.', tone: 'success' });
     }
-    onAdvanceToCollection?.();
   };
 
   const handleRequeue = async (partId: string) => {

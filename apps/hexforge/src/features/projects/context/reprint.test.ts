@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Part, Project } from '@/api/projectTypes.ts';
-import { applyOptimisticPartTransition } from '@/features/projects/context/optimisticTransitions.ts';
+import {
+  applyOptimisticPartTransition,
+  rollbackFieldEdits,
+  rollbackTransition,
+} from '@/features/projects/context/optimisticTransitions.ts';
 import {
   buildDashboardLanes,
   getNextAction,
@@ -153,4 +157,43 @@ test('parts waiting in collection can also be sent back for reprint', () => {
     assert.equal(after.parts[0].printStatus, 'READY');
     assert.equal(buildDashboardLanes([after]).readyToPrint.length, 1);
   }
+});
+
+test('rollbackTransition reverts one failed part while preserving sibling part transitions', () => {
+  const before = {
+    ...makeProject([
+      { ...makePart('part-1'), printStatus: 'PRINTED' },
+      { ...makePart('part-2'), printStatus: 'PRINTED' },
+    ]),
+    state: 'READY_FOR_COLLECTION' as const,
+    archived: false,
+  };
+  const afterFirst = applyOptimisticPartTransition([before], {
+    projectId: before.id,
+    partId: 'part-1',
+    action: 'COLLECT_PART',
+    technicianName: 'Staff A',
+  })[0];
+  const afterBoth = applyOptimisticPartTransition([afterFirst], {
+    projectId: before.id,
+    partId: 'part-2',
+    action: 'COLLECT_PART',
+    technicianName: 'Staff A',
+  })[0];
+  assert.equal(afterBoth.state, 'CLOSED');
+
+  const rolledBack = rollbackTransition(afterBoth, before, 'part-2');
+  assert.equal(rolledBack.parts[0].printStatus, 'COLLECTED');
+  assert.equal(rolledBack.parts[1].printStatus, 'PRINTED');
+  assert.equal(rolledBack.state, 'PARTIALLY_COLLECTED');
+});
+
+test('rollbackFieldEdits restores failed fields without clobbering newer superseded edits', () => {
+  const current = { partName: 'Newer name', primaryBrand: 'Failed brand' };
+  const rolledBack = rollbackFieldEdits(
+    current,
+    { partName: 'Old name', primaryBrand: 'Old brand' },
+    new Set(['partName']),
+  );
+  assert.deepEqual(rolledBack, { partName: 'Newer name', primaryBrand: 'Old brand' });
 });

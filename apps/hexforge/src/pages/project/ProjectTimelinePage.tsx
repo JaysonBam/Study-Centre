@@ -39,7 +39,8 @@ export const ProjectTimeline = () => {
     getProject,
     projectsLoading,
     projectsLoadError,
-    updateProject,
+    patchProjectLocal,
+    setProjectArchived,
     transitionProjectState,
   } = useProjects();
   const { activeStaffName, claimActiveStaffName } = useStaffSession();
@@ -124,10 +125,11 @@ export const ProjectTimeline = () => {
       projectId: project.id,
       action: isReviving ? 'REOPEN_REVIEW' : 'CANCEL_PROJECT',
       technicianName: staffName,
+      reconcile: false,
     });
-    setArchivingProject(false);
 
     if (!result.ok) {
+      setArchivingProject(false);
       notify({
         title: isReviving ? 'Revive failed' : 'Archive failed',
         message: result.errors[0] || 'The project could not be updated.',
@@ -136,7 +138,16 @@ export const ProjectTimeline = () => {
       return;
     }
 
-    updateProject(project.id, { archived: !isReviving });
+    const archivedSaved = await setProjectArchived(project.id, !isReviving, { reconcile: isReviving });
+    setArchivingProject(false);
+    if (!archivedSaved) {
+      notify({
+        title: isReviving ? 'Revive failed' : 'Archive failed',
+        message: 'The project state changed, but its archive flag could not be saved.',
+        tone: 'error',
+      });
+      return;
+    }
 
     notify({
       title: isReviving ? 'Project revived' : 'Project archived',
@@ -287,16 +298,28 @@ export const ProjectTimeline = () => {
             />
           )}
           {activeTab === 'parts' && (
-            <CheckpointReview project={project} onAdvanceFromLockedReview={() => selectTab('quote')} />
+            <CheckpointReview
+              project={project}
+              onAdvanceFromLockedReview={() => selectTab('quote')}
+              onRevertToReview={() => selectTab('parts')}
+            />
           )}
           {activeTab === 'quote' && (
             <CheckpointConfirmation project={project} onAdvanceToProduction={() => selectTab('production')} />
           )}
           {activeTab === 'production' && (
-            <CheckpointPrinting project={project} onAdvanceToCollection={() => selectTab('collection')} />
+            <CheckpointPrinting
+              project={project}
+              onAdvanceToCollection={() => selectTab('collection')}
+              onRevertToProduction={() => selectTab('production')}
+            />
           )}
           {activeTab === 'collection' && (
-            <CheckpointCollection project={project} onReturnToProduction={() => selectTab('production')} />
+            <CheckpointCollection
+              project={project}
+              onReturnToProduction={() => selectTab('production')}
+              onRevertToCollection={() => selectTab('collection')}
+            />
           )}
         </div>
       </div>
@@ -322,7 +345,7 @@ export const ProjectTimeline = () => {
         project={project}
         open={openPanel === 'messages'}
         onClose={() => setOpenPanel(null)}
-        onProjectSynced={(updates) => updateProject(project.id, updates)}
+        onProjectSynced={(updates) => patchProjectLocal(project.id, updates)}
       />
     </div>
   );
