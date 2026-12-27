@@ -49,6 +49,32 @@ test('helper saves supported Gmail attachments, skips exact duplicates, and safe
       expectedSize: 3,
       stream: Readable.from(Buffer.from('pdf'))
     }), /UNSUPPORTED_ATTACHMENT/);
+
+    // Oversized stream claiming a small expectedSize must abort immediately instead of writing the full payload to disk.
+    let bytesPushed = 0;
+    const chunkSize = 64 * 1024;
+    const totalLimit = 1024 * 1024;
+    const oversizedStream = new Readable({
+      read() {
+        if (bytesPushed >= totalLimit) {
+          this.push(null);
+          return;
+        }
+        bytesPushed += chunkSize;
+        this.push(Buffer.alloc(chunkSize, 0x61));
+      }
+    });
+    await assert.rejects(() => saveProjectAttachment({
+      projectFolderPath: projectFolder,
+      projectFolderName: 'P42 Test u12345678 - TBC',
+      filename: 'oversized.stl',
+      expectedSize: 16,
+      stream: oversizedStream
+    }), /ATTACHMENT_SIZE_MISMATCH/);
+    assert.ok(
+      bytesPushed < totalLimit,
+      `Expected stream to abort early once expectedSize was exceeded, but read ${bytesPushed} bytes`
+    );
   } finally {
     await rm(projectFolder, { recursive: true, force: true });
   }

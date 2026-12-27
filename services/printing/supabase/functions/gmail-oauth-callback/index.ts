@@ -1,6 +1,7 @@
 import {
   decryptSecret,
   getWebOrigin,
+  safeReturnPath,
   serviceRoleRequest,
   sha256Base64Url
 } from '../_shared/security.ts';
@@ -28,7 +29,7 @@ const requiredEnv = (name: string) => {
 };
 
 const redirect = (path: string, result: string) => {
-  const url = new URL(path, getWebOrigin());
+  const url = new URL(safeReturnPath(path), getWebOrigin());
   url.searchParams.set('gmail', result);
   return Response.redirect(url.toString(), 303);
 };

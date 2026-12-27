@@ -142,3 +142,66 @@ test('email renderer falls back when stored template data is missing', () => {
   assert.equal(rendered.subject, 'MISC 3D Printing Quote - Project #42');
   assert.match(rendered.htmlBody, /quotation is attached/);
 });
+
+test('email renderer converts HTML to plain text without touching live document.createElement innerHTML or leaking script/style text', () => {
+  let createElementCalled = false;
+  let domParserCalled = false;
+  const previousDocument = (globalThis as { document?: unknown }).document;
+  const previousDOMParser = (globalThis as { DOMParser?: unknown }).DOMParser;
+
+  (globalThis as { document?: unknown }).document = {
+    createElement: () => {
+      createElementCalled = true;
+      return { innerHTML: '', textContent: '' };
+    },
+  };
+  (globalThis as { DOMParser?: unknown }).DOMParser = class {
+    parseFromString(input: string) {
+      domParserCalled = true;
+      let stripped = input;
+      return {
+        querySelectorAll: () => [
+          {
+            remove: () => {
+              stripped = stripped
+                .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+                .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+            },
+          },
+        ],
+        body: {
+          get textContent() {
+            return stripped.replace(/<[^>]+>/g, '');
+          },
+        },
+      };
+    }
+  };
+
+  try {
+    const rendered = renderEmailTemplate({
+      templates: {
+        ...defaultEmailTemplates,
+        collection_ready: {
+          ...defaultEmailTemplates.collection_ready,
+          htmlBody:
+            '<p>Ready</p><style>body{display:none}</style><script>alert(1)</script><img src=x onerror=alert(1)>',
+        },
+      },
+      signature: { html: '' },
+      templateKey: 'collection_ready',
+      project: baseProject,
+    });
+
+    assert.equal(
+      createElementCalled,
+      false,
+      'stripTags must never assign innerHTML on live document.createElement',
+    );
+    assert.equal(domParserCalled, true, 'stripTags should parse HTML inertly via DOMParser when available');
+    assert.equal(rendered.plainBody, 'Ready');
+  } finally {
+    (globalThis as { document?: unknown }).document = previousDocument;
+    (globalThis as { DOMParser?: unknown }).DOMParser = previousDOMParser;
+  }
+});
