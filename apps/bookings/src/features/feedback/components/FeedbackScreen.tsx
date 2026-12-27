@@ -63,18 +63,9 @@ export default function BugPage() {
     setSnackbar({ open: true, message, severity });
   };
 
-  const fetchBugs = async () => {
-    setLoading(true);
-    const { data, error } = await listFeedback(filterStatus);
-
-    if (error) {
-      console.error('Error fetching bugs:', error);
-      showMessage('Failed to load bugs.', 'error');
-    } else {
-      setBugs(data || []);
-    }
-    setLoading(false);
-  };
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision((value) => value + 1);
 
   useEffect(() => {
     setHeaderContent(
@@ -86,8 +77,18 @@ export default function BugPage() {
   }, []);
 
   useEffect(() => {
-    fetchBugs();
-  }, [filterStatus]);
+    let active = true;
+    setLoading(true);
+    void listFeedback(filterStatus).then(({ data, error }) => {
+      if (!active) return;
+      setLoadFailed(Boolean(error));
+      setBugs(error ? [] : data || []);
+      setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [filterStatus, revision]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -111,7 +112,7 @@ export default function BugPage() {
       showMessage('Bug reported successfully.', 'success');
       setDescription('');
       setReporterName('');
-      fetchBugs();
+      refresh();
     }
     setSubmitting(false);
   };
@@ -126,7 +127,7 @@ export default function BugPage() {
       showMessage('Failed to upvote.', 'error');
     } else {
       showMessage('Thank you for your feedback!', 'success');
-      fetchBugs();
+      refresh();
     }
   };
 
@@ -176,6 +177,7 @@ export default function BugPage() {
                 <form onSubmit={handleSubmit}>
                   <Stack spacing={3}>
                     <TextField
+                      disabled={submitting}
                       label="Your Name"
                       placeholder="Enter your name"
                       value={reporterName}
@@ -184,6 +186,7 @@ export default function BugPage() {
                       variant="outlined"
                     />
                     <TextField
+                      disabled={submitting}
                       label="Bug Description"
                       placeholder="Describe the bug..."
                       value={description}
@@ -217,8 +220,9 @@ export default function BugPage() {
             Existing Issues
           </Typography>
           <FormControl sx={{ width: 200 }} size="small">
-            <InputLabel>Filter by status</InputLabel>
+            <InputLabel id="issue-status-label">Filter by status</InputLabel>
             <Select
+              labelId="issue-status-label"
               value={filterStatus}
               label="Filter by status"
               onChange={(e) => setFilterStatus(e.target.value)}
@@ -250,6 +254,12 @@ export default function BugPage() {
                 <TableRow>
                   <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
                     Loading...
+                  </TableCell>
+                </TableRow>
+              ) : loadFailed ? (
+                <TableRow>
+                  <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
+                    <span role="alert">Failed to load bugs.</span> <Button onClick={refresh}>Retry</Button>
                   </TableCell>
                 </TableRow>
               ) : bugs.length === 0 ? (
