@@ -10,7 +10,9 @@ export const getBookingReportPage = (
   apiResult(
     supabase
       .from('bookings')
-      .select('*')
+      .select(
+        'id,room_id,course_id,course_name,start_time,end_time,booking_day,student_numbers,booked_by,bulk_booking_id',
+      )
       .gte('booking_day', bookingDay1)
       .lte('booking_day', bookingDay)
       .range(from, to)
