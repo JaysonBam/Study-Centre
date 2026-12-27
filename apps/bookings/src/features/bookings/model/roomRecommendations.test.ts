@@ -32,6 +32,20 @@ const request: RoomRequest = {
 };
 const ids = (rooms: RoomCandidate[]) => rooms.map((room) => room.id);
 
+test('ranking handles mixed room IDs without scanning all bookings per room', () => {
+  const rooms = Array.from({ length: 8 }, (_, i) => room(i + 1));
+  let reads = 0;
+  const bookings = rooms.map(({ id }) => ({
+    ...booking(Number(id), id === 1 ? '13:00' : '14:00', '15:00'),
+    get room_id() {
+      reads++;
+      return String(id);
+    },
+  }));
+  assert.deepEqual(ids(rankRooms(4, rooms, bookings, request)), [2, 3, 4, 5, 6, 7, 8]);
+  assert.ok(reads <= 2 * bookings.length);
+});
+
 test('capacity and room availability are mandatory before best-fit ranking', () => {
   assert.deepEqual(
     ids(rankRooms(4, [room(1, { max_people: 3 }), room(2, { is_available: false }), room(3)], [], request)),
