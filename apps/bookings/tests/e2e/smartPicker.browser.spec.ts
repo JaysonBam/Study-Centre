@@ -5,8 +5,16 @@ import { prepareBookingContext } from '../helpers/bookingBrowser'
 type Account = typeof accounts.admin
 type Database = Awaited<ReturnType<typeof createAccessDatabase>>
 let db: Database
-test.beforeEach(async () => { db = await createAccessDatabase() })
-test.afterEach(async () => { await db.close() })
+test.beforeAll(async () => {
+  db = await createAccessDatabase()
+  await db.exec(`
+    insert into settings(key,value) values ('testing_clock','{"enabled":true,"date":"2026-10-02","time":"12:00"}');
+    update rooms set min_people=4;
+    insert into rooms(name,max_people,min_people) values ('Room 2',8,1);`)
+})
+// Only bookings change between picker scenarios. Each test still gets a fresh browser context.
+test.beforeEach(async () => { await db.exec('delete from bookings') })
+test.afterAll(async () => { await db?.close() })
 
 const prepareContext = (context: BrowserContext, account: Account, appOrigin?: string) => prepareBookingContext(context, db, account, appOrigin)
 
@@ -15,10 +23,6 @@ async function setDate(input: ReturnType<Page['getByLabel']>, value: string) {
   await input.focus(); await input.fill(value.split('-').reverse().join('/')); await input.press('Tab');
 }
 async function openPicker(page: Page, context: BrowserContext) {
-  await db.exec(`delete from bookings;
-    insert into settings(key,value) values ('testing_clock','{"enabled":true,"date":"2026-10-02","time":"12:00"}');
-    update rooms set min_people=4;
-    insert into rooms(name,max_people,min_people) values ('Room 2',8,1);`);
   await prepareContext(context, accounts.user);
   await page.goto('/bookings');
   await expect(page.getByRole('button', { name: 'BOOK', exact: true })).toBeVisible();
