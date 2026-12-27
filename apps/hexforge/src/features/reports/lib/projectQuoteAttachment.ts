@@ -94,7 +94,7 @@ const buildQuotePdfLines = (
 export const getQuotePdfFilename = (project: Project) =>
   `MISC-quote-${project.priorityNumber}-${project.studentNumber}.pdf`;
 
-export const buildProjectQuotePdfBytes = async (
+const buildProjectQuotePdfBytes = async (
   project: Project,
   getFilamentPrice: (type: string) => number,
   filaments: Filament[],

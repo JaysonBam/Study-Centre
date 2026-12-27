@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { LocalHelperClient, LocalHelperError } from '@/api/helper.ts';
-import { LOCAL_HELPER_VERSION } from '@study-centre/contracts/helper';
+import {
+  isAttachmentSaveResult,
+  isCopyOperation,
+  isHelperHealth,
+  isProjectResolution,
+  LOCAL_HELPER_VERSION,
+} from '@study-centre/contracts/helper';
 
 const health = {
   apiVersion: 'v1',
@@ -63,4 +69,62 @@ test('web client aborts stale requests supplied by the caller', async () => {
   const request = client.health(controller.signal);
   controller.abort();
   await assert.rejects(request, (error: unknown) => error instanceof LocalHelperError && error.code === 'TIMEOUT');
+});
+
+test('helper contract guards reject non-string values that coerce to valid enum names', () => {
+  assert.equal(isHelperHealth({ ...health, state: ['connected'] }), false);
+  assert.equal(
+    isHelperHealth({ ...health, defaultApplications: { stl: ['bambu'] } }),
+    false,
+  );
+  assert.equal(
+    isProjectResolution({
+      status: 'ambiguous',
+      candidates: [
+        {
+          candidateId: 'c1',
+          folderName: '101 - Student',
+          relativePath: 'To Be Printed/101 - Student',
+          workflowFolder: ['to_be_printed'],
+        },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    isProjectResolution({
+      status: 'matched',
+      projectKey: 'p1',
+      folderName: '101 - Student',
+      relativePath: 'To Be Printed/101 - Student',
+      workflowFolder: ['to_be_printed'],
+      sync: {
+        isInSync: true,
+        expectedWorkflowFolder: 'to_be_printed',
+        expectedFolderName: '101 - Student',
+        locationMismatch: false,
+        nameMismatch: false,
+        suggestedActionLabel: '',
+      },
+    }),
+    false,
+  );
+  assert.equal(
+    isAttachmentSaveResult({
+      status: ['saved'],
+      filename: 'part.stl',
+      size: 128,
+      folderName: '101 - Student',
+    }),
+    false,
+  );
+  assert.equal(
+    isCopyOperation({
+      operationId: 'op-1',
+      status: ['completed'],
+      bytesCopied: 128,
+      totalBytes: 128,
+    }),
+    false,
+  );
 });

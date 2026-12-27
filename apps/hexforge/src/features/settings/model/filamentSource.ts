@@ -5,13 +5,13 @@ export type { FilamentSource } from '@study-centre/contracts/printing';
 
 export const DEFAULT_FILAMENT_SOURCE: FilamentSource = 'misc';
 
-export const FILAMENT_SOURCE_LABELS: Record<FilamentSource, string> = {
+const FILAMENT_SOURCE_LABELS: Record<FilamentSource, string> = {
   misc: 'Misc filament',
   student_provided: 'Student-provided filament',
   module_provided: 'Module-provided filament',
 };
 
-export const FILAMENT_SOURCE_SHORT_LABELS: Record<FilamentSource, string> = {
+const FILAMENT_SOURCE_SHORT_LABELS: Record<FilamentSource, string> = {
   misc: 'Misc',
   student_provided: 'Student',
   module_provided: 'Module',

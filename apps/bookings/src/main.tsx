@@ -3,22 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import App from '@/app/App';
 
-const router = createBrowserRouter(
-  [
-    {
-      path: '/*',
-      element: <App />,
-    },
-  ],
+const router = createBrowserRouter([
   {
-    future: {
-      v7_startTransition: true,
-    },
-  } as unknown as any,
-);
+    path: '/*',
+    element: <App />,
+  },
+]);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <RouterProvider router={router} future={{ v7_startTransition: true } as unknown as any} />
+    <RouterProvider router={router} future={{ v7_startTransition: true }} />
   </StrictMode>,
 );

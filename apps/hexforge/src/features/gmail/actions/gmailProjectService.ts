@@ -19,7 +19,7 @@ import type {
 
 const correspondence = new ReadCache<GmailThreadMessage[]>();
 
-export const cacheProjectGmailThread = async (
+const cacheProjectGmailThread = async (
   projectId: string,
   thread: GmailThreadSnapshot,
   onlyIfUnlinked = false,

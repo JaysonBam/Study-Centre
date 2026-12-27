@@ -39,7 +39,7 @@ const formatNumber = (value: number) => {
 
 const formatWeight = (value: number) => `${formatNumber(value)}g`;
 
-export const normalizeMaterialBucket = (material: string) => {
+const normalizeMaterialBucket = (material: string) => {
   const normalized = trimText(material).toUpperCase();
   if (!normalized) return 'UNSPECIFIED';
   if (normalized.includes('PLA')) return 'PLA';

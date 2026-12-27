@@ -126,13 +126,30 @@ export type HelperErrorPayload = {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const isOneOf = <T extends string>(value: unknown, allowed: readonly T[]): value is T =>
+  typeof value === 'string' && (allowed as readonly string[]).includes(value);
+
+const isWorkflowFolderKey = (value: unknown): value is WorkflowFolderKey =>
+  typeof value === 'string' && Object.hasOwn(WORKFLOW_FOLDER_LABELS, value);
+
+const DEFAULT_APPLICATIONS = ['bambu', 'cura', 'system'] as const;
+const HELPER_HEALTH_STATES = ['not_configured', 'root_unavailable', 'connected'] as const;
+const ATTACHMENT_SAVE_STATUSES = ['saved', 'skipped', 'renamed'] as const;
+const COPY_OPERATION_STATUSES = [
+  'awaiting_destination',
+  'copying',
+  'completed',
+  'cancelled',
+  'failed',
+] as const;
+
 export const isHelperHealth = (value: unknown): value is HelperHealth => {
   if (!isObject(value)) return false;
   const applicationsValid =
     value.defaultApplications === undefined ||
     (isObject(value.defaultApplications) &&
       Object.values(value.defaultApplications).every((application) =>
-        ['bambu', 'cura', 'system'].includes(String(application)),
+        isOneOf(application, DEFAULT_APPLICATIONS),
       ));
   return (
     value.apiVersion === LOCAL_HELPER_API_VERSION &&
@@ -141,7 +158,7 @@ export const isHelperHealth = (value: unknown): value is HelperHealth => {
     // whenever the web app is deployed before the helper update.
     typeof value.helperVersion === 'string' &&
     value.helperVersion.length > 0 &&
-    ['not_configured', 'root_unavailable', 'connected'].includes(String(value.state)) &&
+    isOneOf(value.state, HELPER_HEALTH_STATES) &&
     typeof value.configured === 'boolean' &&
     typeof value.rootAvailable === 'boolean' &&
     typeof value.installationId === 'string' &&
@@ -162,7 +179,7 @@ export const isProjectResolution = (value: unknown): value is ProjectResolution 
           typeof candidate.candidateId === 'string' &&
           typeof candidate.folderName === 'string' &&
           typeof candidate.relativePath === 'string' &&
-          Object.hasOwn(WORKFLOW_FOLDER_LABELS, String(candidate.workflowFolder)),
+          isWorkflowFolderKey(candidate.workflowFolder),
       )
     );
   }
@@ -171,10 +188,10 @@ export const isProjectResolution = (value: unknown): value is ProjectResolution 
     typeof value.projectKey === 'string' &&
     typeof value.folderName === 'string' &&
     typeof value.relativePath === 'string' &&
-    Object.hasOwn(WORKFLOW_FOLDER_LABELS, String(value.workflowFolder)) &&
+    isWorkflowFolderKey(value.workflowFolder) &&
     isObject(value.sync) &&
     typeof value.sync.isInSync === 'boolean' &&
-    Object.hasOwn(WORKFLOW_FOLDER_LABELS, String(value.sync.expectedWorkflowFolder)) &&
+    isWorkflowFolderKey(value.sync.expectedWorkflowFolder) &&
     typeof value.sync.expectedFolderName === 'string' &&
     typeof value.sync.locationMismatch === 'boolean' &&
     typeof value.sync.nameMismatch === 'boolean' &&
@@ -209,7 +226,7 @@ export const isProjectFilesResponse = (value: unknown): value is ProjectFilesRes
 
 export const isAttachmentSaveResult = (value: unknown): value is AttachmentSaveResult =>
   isObject(value) &&
-  ['saved', 'skipped', 'renamed'].includes(String(value.status)) &&
+  isOneOf(value.status, ATTACHMENT_SAVE_STATUSES) &&
   typeof value.filename === 'string' &&
   typeof value.size === 'number' &&
   typeof value.folderName === 'string';
@@ -217,7 +234,7 @@ export const isAttachmentSaveResult = (value: unknown): value is AttachmentSaveR
 export const isCopyOperation = (value: unknown): value is CopyOperation =>
   isObject(value) &&
   typeof value.operationId === 'string' &&
-  ['awaiting_destination', 'copying', 'completed', 'cancelled', 'failed'].includes(String(value.status)) &&
+  isOneOf(value.status, COPY_OPERATION_STATUSES) &&
   typeof value.bytesCopied === 'number' &&
   typeof value.totalBytes === 'number';
 

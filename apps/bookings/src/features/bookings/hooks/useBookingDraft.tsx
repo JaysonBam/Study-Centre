@@ -2,11 +2,17 @@ import { getOperationHours } from '@/api/settings';
 import { getBookingGroup, listAvailabilityBookings } from '@/api/bookings';
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { format, parseISO } from 'date-fns';
-import { getRoomAvailability, rankRooms } from '../model/roomRecommendations';
+import { getRoomAvailability, rankRooms, type RoomBooking } from '../model/roomRecommendations';
 import { useConfirm } from '../context/ConfirmDialogContext';
 import { useNow } from '../context/NowContext';
 import { type BookingRange } from '@/shared/lib/bookingEntry';
 import type { BookingPanelProps } from '../types';
+
+type BookingState = 'Active' | 'Reserved' | 'Ended';
+type OpeningHoursSetting = { start?: string; end?: string; open?: string; close?: string };
+
+const parseBookingState = (state: unknown): BookingState =>
+  state === 'Active' || state === 'Reserved' || state === 'Ended' ? state : 'Active';
 
 export function useBookingDraft({
   open,
@@ -35,7 +41,9 @@ export function useBookingDraft({
     if (prefill?.timeSlot) {
       try {
         return format(new Date(prefill.timeSlot), 'yyyy-MM-dd');
-      } catch (e) {}
+      } catch {
+        // Fall back to today's date when prefill timeSlot is unparseable.
+      }
     }
     return format(new Date(), 'yyyy-MM-dd');
   });
@@ -45,7 +53,9 @@ export function useBookingDraft({
     if (prefill?.timeSlot) {
       try {
         return format(new Date(prefill.timeSlot), 'HH:mm');
-      } catch (e) {}
+      } catch {
+        // Fall back to the nearest half-hour when prefill timeSlot is unparseable.
+      }
     }
     const now = new Date();
     now.setMinutes(Math.round(now.getMinutes() / 30) * 30);
@@ -59,7 +69,9 @@ export function useBookingDraft({
         const e = parseISO(`${prefill.booking.booking_day}T${prefill.booking.end_time}`);
         const mins = Math.round((e.getTime() - s.getTime()) / 60000);
         return String(mins);
-      } catch (e) {}
+      } catch {
+        // Leave duration empty when prefill timestamps are unparseable.
+      }
     }
     return '';
   });
@@ -119,13 +131,13 @@ export function useBookingDraft({
 
   const [selectedExtension, setSelectedExtension] = useState<string>('');
 
-  const [selectedState, setSelectedState] = useState<'Active' | 'Reserved' | 'Ended'>(
-    () => (prefill?.booking?.state as any) ?? 'Active',
+  const [selectedState, setSelectedState] = useState<BookingState>(() =>
+    parseBookingState(prefill?.booking?.state),
   );
 
   const [borrowableItems, setBorrowableItems] = useState<string[]>(() => {
     const targetId = prefill?.booking ? String(prefill.booking.room_id) : (prefill?.roomId ?? '');
-    const r = rooms.find((x: any) => String(x.id) === targetId);
+    const r = rooms.find((x) => String(x.id) === targetId);
     return r?.borrowable_items || [];
   });
 
@@ -136,12 +148,12 @@ export function useBookingDraft({
       return sel;
     }
     const targetId = prefill?.roomId ?? '';
-    const r = rooms.find((x: any) => String(x.id) === targetId);
+    const r = rooms.find((x) => String(x.id) === targetId);
     (r?.borrowable_items || []).forEach((it: string) => (sel[it] = false));
     return sel;
   });
 
-  const [availability, setAvailability] = useState<{ date: string; bookings: any[] } | null>(null);
+  const [availability, setAvailability] = useState<{ date: string; bookings: RoomBooking[] } | null>(null);
 
   const availabilityReady = availability?.date === startDate;
 
@@ -171,7 +183,7 @@ export function useBookingDraft({
 
   const [isBulkEdit, setIsBulkEdit] = useState(false);
 
-  const [bulkGroupBookings, setBulkGroupBookings] = useState<any[]>([]);
+  const [bulkGroupBookings, setBulkGroupBookings] = useState<unknown[]>([]);
 
   const [groupReady, setGroupReady] = useState(false);
 
@@ -210,7 +222,7 @@ export function useBookingDraft({
 
   const [isSmartSelecting, setIsSmartSelecting] = useState(false);
 
-  const [rankedRooms, setRankedRooms] = useState<any[]>([]);
+  const [rankedRooms, setRankedRooms] = useState<ReturnType<typeof rankRooms>>([]);
 
   const [currentRankIndex, setCurrentRankIndex] = useState(0);
 
@@ -243,7 +255,7 @@ export function useBookingDraft({
         showToast('Warning', 'Could not load opening hours', 'info');
         return;
       }
-      const value = data?.value as any;
+      const value = data?.value as OpeningHoursSetting | null | undefined;
       setOpeningHours({
         start: value?.start ?? value?.open ?? '06:00',
         end: value?.end ?? value?.close ?? '21:00',
@@ -380,7 +392,7 @@ export function useBookingDraft({
     setSelectedBorrowed((s) => ({ ...s, [item]: !s[item] }));
   };
 
-  const selectSmartRoom = (room: any, bookings = dayBookings) => {
+  const selectSmartRoom = (room: { id: string | number }, bookings = dayBookings) => {
     setRoomId(String(room.id));
     if (smartRequestedDuration.current) {
       const { minutesAvailable } = getRoomAvailability(room.id, bookings, roomRequest);

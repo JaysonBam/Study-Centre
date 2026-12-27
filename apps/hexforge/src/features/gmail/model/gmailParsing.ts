@@ -11,7 +11,7 @@ const STUDENT_NUMBER_PATTERN = /(?<!\d)(\d{8})(?!\d)/g;
 const LABELLED_NAME_PATTERN = /\b(?:student\s*name|full\s*name|name)\s*[:-]\s*([A-Za-z][A-Za-z .'-]{1,80})/i;
 const MODULE_CODE_PATTERN = /(?<![A-Za-z0-9])([A-Za-z]{3})[ \t]?(\d{3})(?![A-Za-z0-9])/g;
 
-export const formatModuleCode = (value: string): string => {
+const formatModuleCode = (value: string): string => {
   return normalizeModuleCode(value) ?? value.trim();
 };
 export const findModuleCode = (values: string[]): string => {
@@ -39,7 +39,7 @@ const cleanLabelledName = (value: string) =>
     .replace(/[.:-]+$/, '')
     .trim();
 
-export const extractLabelledName = (values: string[]): string => {
+const extractLabelledName = (values: string[]): string => {
   for (const value of values) {
     const match = value.match(LABELLED_NAME_PATTERN);
     if (match) return cleanLabelledName(match[1]);

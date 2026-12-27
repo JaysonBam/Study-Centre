@@ -2,7 +2,15 @@ import { useState } from 'react';
 import { Box, Button, TextField, TableCell, TableRow, Checkbox } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 
-export function NewRoomRow({ onCreate }: { onCreate: (payload: any) => Promise<void> }) {
+type NewRoomPayload = {
+  name: string;
+  max_people: number | null;
+  min_people: number | null;
+  borrowable_items: string[] | null;
+  is_available: boolean;
+};
+
+export function NewRoomRow({ onCreate }: { onCreate: (payload: NewRoomPayload) => Promise<void> }) {
   const [name, setName] = useState('');
   const [maxPeople, setMaxPeople] = useState<string>('');
   const [minPeople, setMinPeople] = useState<string>('');

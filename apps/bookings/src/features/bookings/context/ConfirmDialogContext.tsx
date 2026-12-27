@@ -2,44 +2,49 @@ import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { Dialog, DialogTitle, DialogContent, DialogActions, Button, Typography, Box } from '@mui/material';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 
-interface ConfirmAction {
+interface ConfirmAction<T extends string = string> {
   label: string;
-  value: any;
+  value: T;
   color?: 'inherit' | 'primary' | 'secondary' | 'success' | 'error' | 'info' | 'warning';
   variant?: 'text' | 'outlined' | 'contained';
 }
 
-interface ConfirmOptions {
+interface ConfirmOptions<T extends string = string> {
   title?: string;
   description?: string;
   warning?: string;
   confirmText?: string;
   cancelText?: string;
-  actions?: ConfirmAction[];
+  actions?: ConfirmAction<T>[];
 }
 
 interface ConfirmDialogContextType {
-  confirm: (options: ConfirmOptions) => Promise<any>;
+  confirm: {
+    <T extends string = string>(
+      options: ConfirmOptions<T> & { actions: ConfirmAction<T>[] },
+    ): Promise<T | false>;
+    (options: Omit<ConfirmOptions<never>, 'actions'>): Promise<boolean>;
+  };
 }
 
 const ConfirmDialogContext = createContext<ConfirmDialogContextType>({
-  confirm: async () => false,
+  confirm: (async () => false) as ConfirmDialogContextType['confirm'],
 });
 
 export const ConfirmDialogProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<ConfirmOptions>({});
-  const [resolver, setResolver] = useState<(value: any) => void>(() => {});
+  const [resolver, setResolver] = useState<(value: string | boolean) => void>(() => () => {});
 
-  const confirm = (opts: ConfirmOptions) => {
+  const confirm = ((opts: ConfirmOptions) => {
     setOptions(opts);
     setOpen(true);
-    return new Promise<any>((resolve) => {
+    return new Promise<string | boolean>((resolve) => {
       setResolver(() => resolve);
     });
-  };
+  }) as ConfirmDialogContextType['confirm'];
 
-  const handleClose = (result: any) => {
+  const handleClose = (result: string | boolean) => {
     setOpen(false);
     resolver(result);
   };
