@@ -13,7 +13,12 @@ interface MobileNavProps {
 export function MobileNav({ currentSlot, onPrev, onNext, isPrevDisabled, isNextDisabled }: MobileNavProps) {
   return (
     <div className={STYLES.mobileNav.container}>
-      <button onClick={onPrev} disabled={isPrevDisabled} className={STYLES.mobileNav.button(isPrevDisabled)}>
+      <button
+        aria-label="Previous time slot"
+        onClick={onPrev}
+        disabled={isPrevDisabled}
+        className={STYLES.mobileNav.button(isPrevDisabled)}
+      >
         <ChevronLeft className="w-6 h-6" />
       </button>
 
@@ -24,7 +29,12 @@ export function MobileNav({ currentSlot, onPrev, onNext, isPrevDisabled, isNextD
         </div>
       </div>
 
-      <button onClick={onNext} disabled={isNextDisabled} className={STYLES.mobileNav.button(isNextDisabled)}>
+      <button
+        aria-label="Next time slot"
+        onClick={onNext}
+        disabled={isNextDisabled}
+        className={STYLES.mobileNav.button(isNextDisabled)}
+      >
         <ChevronRight className="w-6 h-6" />
       </button>
     </div>
