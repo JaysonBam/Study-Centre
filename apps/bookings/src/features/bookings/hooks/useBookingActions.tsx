@@ -3,7 +3,6 @@ import {
   listConflictSlots,
   createBookings,
   updateBookingGroup,
-  findEarlierBookings,
   endEarlierBookings,
   deleteBooking,
   updateBooking,
@@ -22,8 +21,8 @@ import {
   validateBulkRanges,
   timeMinutes,
 } from '@/shared/lib/bookingEntry';
-import { logEvent } from '@/api/activity';
-import type { BookingPanelProps } from '../types';
+import { isLoggingEnabled, logEvent } from '@/api/activity';
+import type { BookingPanelProps, ConfirmedSchedulePatchInput, GridBookingRow } from '../types';
 import type { BookingDraft } from './useBookingDraft';
 
 export function useBookingActions(
@@ -34,6 +33,7 @@ export function useBookingActions(
     showToast = () => {},
     onBookingUpdate,
     rooms,
+    courses,
     creationStartTime,
   }: BookingPanelProps,
   draft: BookingDraft,
@@ -450,7 +450,12 @@ export function useBookingActions(
               showToast('Not Saved', 'Booking would end before start time.', 'info');
             }
             resetFormToDefaults();
-            onBookingUpdate?.(undefined, prefill?.booking ? String(prefill.booking.id) : undefined);
+            onBookingUpdate?.(
+              undefined,
+              prefill?.booking
+                ? { date: prefill.booking.booking_day, removeIds: [String(prefill.booking.id)] }
+                : undefined,
+            );
             onClose();
             return;
           } else {
@@ -483,19 +488,58 @@ export function useBookingActions(
         basePayload.course_name = null;
       }
 
+      const matchedCourse =
+        basePayload.course_id != null
+          ? (courses.find((c) => Number(c.id) === Number(basePayload.course_id)) ?? null)
+          : null;
+      const buildConfirmedRow = (
+        id: string | number,
+        rowStart: string,
+        rowEnd: string,
+        rowState: 'Active' | 'Reserved' | 'Ended',
+      ): GridBookingRow => ({
+        id: String(id),
+        room_id: String(basePayload.room_id),
+        booking_day,
+        start_time: `${booking_day}T${rowStart}`,
+        end_time: `${booking_day}T${rowEnd}`,
+        booked_by: basePayload.booked_by,
+        student_numbers: basePayload.student_numbers,
+        course_id: basePayload.course_id,
+        course_name: basePayload.course_name,
+        course: matchedCourse
+          ? {
+              id: Number(matchedCourse.id),
+              name: String(matchedCourse.name),
+              color_hex: matchedCourse.color_hex ?? null,
+            }
+          : null,
+        state: rowState,
+        borrowed_items: basePayload.borrowed_items,
+      });
+
+      const startStr = format(start, 'HH:mm:ss');
+      const endStr = format(end, 'HH:mm:ss');
+      const extendedEndStr = format(extendedEnd, 'HH:mm:ss');
+      const updatedStaffName = staffName !== prefill?.booking?.booked_by ? staffName : undefined;
+
       if (prefill?.booking) {
+        const previousDate =
+          prefill.booking.booking_day && prefill.booking.booking_day !== booking_day
+            ? String(prefill.booking.booking_day)
+            : undefined;
         if (extensionMins > 0) {
           // Atomically end the existing booking and create the new active extension.
-          const { error: extendError } = await extendBooking({
+          const { data: newBookingId, error: extendError } = await extendBooking({
             p_expected: prefill.booking,
             p_booking_id: Number(prefill.booking.id),
             p_room_id: basePayload.room_id,
             p_course_id: basePayload.course_id,
             p_course_name: basePayload.course_name,
             p_booking_day: booking_day,
-            p_start_time: format(start, 'HH:mm:ss'),
-            p_end_time: format(end, 'HH:mm:ss'),
-            p_extended_end_time: format(extendedEnd, 'HH:mm:ss'),
+            p_start_time: startStr,
+            p_end_time: endStr,
+            p_extended_end_time: extendedEndStr,
             p_student_numbers: basePayload.student_numbers,
             p_borrowed_items: basePayload.borrowed_items,
             p_booked_by: basePayload.booked_by,
@@ -503,35 +547,50 @@ export function useBookingActions(
             p_reclaim_now: reclaimNow,
           });
           if (extendError) throw extendError;
-
-          const exactNow = await getTime();
-          const bEnd = end;
-          await logEvent('state_change', {
-            type: 'extended',
-            state: 'active_to_ended',
-            time: isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000,
-          });
-
-          await logEvent('booking_create', {
-            type: 'extension',
-            rank: null,
-            name_entered: isNameManuallyTyped ? 'manual' : 'auto',
-            state: 'active',
-            time: creationStartTime ? (Date.now() - creationStartTime) / 1000 : 0,
-          });
-
+          // Omit unconfirmed reclaim candidate removals; background reconciliation syncs deleted rows.
+          const confirmedPatch: ConfirmedSchedulePatchInput | undefined =
+            newBookingId != null
+              ? {
+                  date: booking_day,
+                  previousDate,
+                  upsert: [
+                    buildConfirmedRow(prefill.booking.id, startStr, endStr, 'Ended'),
+                    buildConfirmedRow(newBookingId, endStr, extendedEndStr, 'Active'),
+                  ],
+                }
+              : undefined;
+          onBookingUpdate?.(updatedStaffName, confirmedPatch);
           showToast('Extended', 'Booking extended (new session created)', 'success');
+
+          if (isLoggingEnabled()) {
+            const bEnd = end;
+            void getTime().then((exactNow) => {
+              void logEvent('state_change', {
+                type: 'extended',
+                state: 'active_to_ended',
+                time: isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000,
+              });
+            });
+            void logEvent('booking_create', {
+              type: 'extension',
+              rank: null,
+              name_entered: isNameManuallyTyped ? 'manual' : 'auto',
+              state: 'active',
+              time: creationStartTime ? (Date.now() - creationStartTime) / 1000 : 0,
+            });
+          }
         } else {
+          let confirmedPatch: ConfirmedSchedulePatchInput;
           if (bookingsToDelete.length > 0) {
-            const { error } = await saveBookingWithReclaim({
+            const { data: savedId, error } = await saveBookingWithReclaim({
               p_booking_id: Number(prefill.booking.id),
               p_expected: prefill.booking,
               p_room_id: basePayload.room_id,
               p_course_id: basePayload.course_id,
               p_course_name: basePayload.course_name,
               p_booking_day: booking_day,
-              p_start_time: format(start, 'HH:mm:ss'),
-              p_end_time: format(end, 'HH:mm:ss'),
+              p_start_time: startStr,
+              p_end_time: endStr,
               p_student_numbers: basePayload.student_numbers,
               p_borrowed_items: basePayload.borrowed_items,
               p_booked_by: basePayload.booked_by,
@@ -540,53 +599,67 @@ export function useBookingActions(
               p_reclaim_now: reclaimNow,
             });
             if (error) throw error;
+            // Omit unconfirmed reclaim candidate removals; background reconciliation syncs deleted rows.
+            confirmedPatch = {
+              date: booking_day,
+              previousDate,
+              upsert: [buildConfirmedRow(savedId ?? prefill.booking.id, startStr, endStr, state)],
+            };
           } else {
             const payload = {
               ...basePayload,
-              start_time: format(start, 'HH:mm:ss'),
-              end_time: format(end, 'HH:mm:ss'),
+              start_time: startStr,
+              end_time: endStr,
               state,
             };
-            const { error } = await updateBooking(prefill.booking.id, payload);
+            const { data: updatedRow, error } = await updateBooking(prefill.booking.id, payload);
             if (error) throw error;
+            confirmedPatch = {
+              date: booking_day,
+              previousDate,
+              upsert: [buildConfirmedRow(updatedRow?.id ?? prefill.booking.id, startStr, endStr, state)],
+            };
           }
-
-          if (state !== prefill.booking.state) {
-            const exactNow = await getTime();
-            let timeDiff = 0;
-            let targetState: 'reserved_to_active' | 'active_to_ended' | null = null;
-
-            if (prefill.booking.state === 'Reserved' && state === 'Active') {
-              const bStart = parseISO(`${prefill.booking.booking_day}T${prefill.booking.start_time}`);
-              timeDiff = isSameDay(exactNow, bStart) ? differenceInMinutes(exactNow, bStart) : 1000;
-              targetState = 'reserved_to_active';
-            } else if (prefill.booking.state === 'Active' && state === 'Ended') {
-              const bEnd = parseISO(`${prefill.booking.booking_day}T${prefill.booking.end_time}`);
-              timeDiff = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;
-              targetState = 'active_to_ended';
-            }
-
-            if (targetState) {
-              await logEvent('state_change', {
-                type: 'manual',
-                state: targetState,
-                time: timeDiff,
-              });
-            }
-          }
-
+          onBookingUpdate?.(updatedStaffName, confirmedPatch);
           showToast('Updated', 'Booking updated', 'success');
+
+          if (state !== prefill.booking.state && isLoggingEnabled()) {
+            const prevBooking = prefill.booking;
+            void getTime().then((exactNow) => {
+              let timeDiff = 0;
+              let targetState: 'reserved_to_active' | 'active_to_ended' | null = null;
+
+              if (prevBooking.state === 'Reserved' && state === 'Active') {
+                const bStart = parseISO(`${prevBooking.booking_day}T${prevBooking.start_time}`);
+                timeDiff = isSameDay(exactNow, bStart) ? differenceInMinutes(exactNow, bStart) : 1000;
+                targetState = 'reserved_to_active';
+              } else if (prevBooking.state === 'Active' && state === 'Ended') {
+                const bEnd = parseISO(`${prevBooking.booking_day}T${prevBooking.end_time}`);
+                timeDiff = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;
+                targetState = 'active_to_ended';
+              }
+
+              if (targetState) {
+                void logEvent('state_change', {
+                  type: 'manual',
+                  state: targetState,
+                  time: timeDiff,
+                });
+              }
+            });
+          }
         }
       } else {
+        let confirmedPatch: ConfirmedSchedulePatchInput | undefined;
         if (bookingsToDelete.length > 0) {
-          const { error } = await saveBookingWithReclaim({
+          const { data: savedId, error } = await saveBookingWithReclaim({
             p_booking_id: null,
             p_room_id: basePayload.room_id,
             p_course_id: basePayload.course_id,
             p_course_name: basePayload.course_name,
             p_booking_day: booking_day,
-            p_start_time: format(start, 'HH:mm:ss'),
-            p_end_time: format(end, 'HH:mm:ss'),
+            p_start_time: startStr,
+            p_end_time: endStr,
             p_student_numbers: basePayload.student_numbers,
             p_borrowed_items: basePayload.borrowed_items,
             p_booked_by: basePayload.booked_by,
@@ -595,57 +668,73 @@ export function useBookingActions(
             p_reclaim_now: reclaimNow,
           });
           if (error) throw error;
+          // Omit unconfirmed reclaim candidate removals; background reconciliation syncs deleted rows.
+          if (savedId != null) {
+            confirmedPatch = {
+              date: booking_day,
+              upsert: [buildConfirmedRow(savedId, startStr, endStr, state)],
+            };
+          }
         } else {
           const payload = {
             ...basePayload,
-            start_time: format(start, 'HH:mm:ss'),
-            end_time: format(end, 'HH:mm:ss'),
+            start_time: startStr,
+            end_time: endStr,
             state,
           };
-          const { error } = await createBookings(payload);
+          const { data: createdRows, error } = await createBookings(payload);
           if (error) throw error;
+          if (createdRows?.[0]?.id != null) {
+            confirmedPatch = {
+              date: booking_day,
+              upsert: [buildConfirmedRow(createdRows[0].id, startStr, endStr, state)],
+            };
+          }
         }
-
-        await logEvent('booking_create', {
-          type: isSmartSelecting ? 'smart' : 'manual',
-          rank: isSmartSelecting ? currentRankIndex + 1 : null,
-          name_entered: isNameManuallyTyped ? 'manual' : 'auto',
-          state: (state as string).toLowerCase() as any,
-          time: creationStartTime ? (Date.now() - creationStartTime) / 1000 : 0,
-        });
-
+        onBookingUpdate?.(updatedStaffName, confirmedPatch);
         showToast('Saved', 'Booking created', 'success');
+
+        if (isLoggingEnabled()) {
+          void logEvent('booking_create', {
+            type: isSmartSelecting ? 'smart' : 'manual',
+            rank: isSmartSelecting ? currentRankIndex + 1 : null,
+            name_entered: isNameManuallyTyped ? 'manual' : 'auto',
+            state: (state as string).toLowerCase() as any,
+            time: creationStartTime ? (Date.now() - creationStartTime) / 1000 : 0,
+          });
+        }
       }
 
       if (state === 'Active') {
-        const startStr = format(start, 'HH:mm:ss');
-
-        const { data: autoEndedBookings } = await findEarlierBookings(startStr, startDate, roomId);
-
-        if (autoEndedBookings && autoEndedBookings.length > 0) {
-          const exactNow = await getTime();
-          for (const b of autoEndedBookings) {
-            const bEnd = parseISO(`${startDate}T${b.end_time}`);
-            const diffMins = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;
-            await logEvent('state_change', {
-              type: 'auto',
-              state: 'active_to_ended',
-              time: diffMins,
-            });
-          }
-        }
-
-        const { error: _autoEndError } = await endEarlierBookings(startStr, startDate, roomId, {
-          state: 'Ended',
-        });
+        const { data: autoEndedBookings, error: _autoEndError } = await endEarlierBookings(
+          startStr,
+          startDate,
+          roomId,
+          { state: 'Ended' },
+        );
 
         if (_autoEndError) {
           showToast('Error', 'Failed to auto-end overlapping bookings', 'error');
+        } else if (autoEndedBookings && autoEndedBookings.length > 0) {
+          const endedIds = autoEndedBookings.map((b) => String(b.id));
+          onBookingUpdate?.(undefined, { date: booking_day, markEndedIds: endedIds });
+          if (isLoggingEnabled()) {
+            void getTime().then((exactNow) => {
+              for (const b of autoEndedBookings) {
+                const bEnd = parseISO(`${startDate}T${b.end_time}`);
+                const diffMins = isSameDay(exactNow, bEnd) ? differenceInMinutes(exactNow, bEnd) : 1000;
+                void logEvent('state_change', {
+                  type: 'auto',
+                  state: 'active_to_ended',
+                  time: diffMins,
+                });
+              }
+            });
+          }
         }
       }
 
       resetFormToDefaults();
-      onBookingUpdate?.(staffName !== prefill?.booking?.booked_by ? staffName : undefined);
       onClose();
     } catch (err: any) {
       setSaveError(mapDatabaseError(err));
@@ -816,15 +905,21 @@ export function useBookingActions(
 
     setLoading(true);
     try {
+      let deletedIds: string[] = [];
       if (scope === 'group') {
-        const { error } = await deleteBookingGroup(prefill.booking.bulk_booking_id);
+        const { data, error } = await deleteBookingGroup(prefill.booking.bulk_booking_id);
         if (error) throw error;
+        deletedIds = (data ?? []).map((row) => String(row.id));
       } else {
         const { error } = await deleteBooking(prefill.booking.id);
         if (error) throw error;
+        deletedIds = [String(prefill.booking.id)];
       }
       showToast('Deleted', 'Booking deleted', 'info');
-      onBookingUpdate?.(undefined, scope === 'single' ? String(prefill.booking.id) : undefined);
+      onBookingUpdate?.(
+        undefined,
+        deletedIds.length > 0 ? { date: prefill.booking.booking_day, removeIds: deletedIds } : undefined,
+      );
       onClose();
     } catch (err: any) {
       showToast('Delete failed', err?.message, 'error');
@@ -833,30 +928,47 @@ export function useBookingActions(
     }
   };
 
-  const getRoomStatus = (rId: string) => {
-    if (!availabilityReady || !hoursReady || !startClock || !startDate) return null;
-    const status = getRoomAvailability(rId, dayBookings, roomRequest);
+  const roomStatusById = useMemo(() => {
+    const map = new Map<string, { color: string; text: string } | null>();
+    if (!availabilityReady || !hoursReady || !startClock || !startDate) return map;
+    const byRoom = new Map<string, typeof dayBookings>();
+    for (const booking of dayBookings) {
+      const key = String(booking.room_id);
+      const list = byRoom.get(key);
+      if (list) list.push(booking);
+      else byRoom.set(key, [booking]);
+    }
     const describe = (minutes: number) =>
       minutes < 60 ? minutes + ' minutes' : Math.floor(minutes / 60) + ' hr+';
-    if (status.occupied)
-      return {
-        color: status.reserved ? 'warning.light' : 'error.main',
-        text: status.reserved ? 'Reserved' : 'Occupied',
-      };
-    if (status.minutesAvailable === 0) return { color: 'text.secondary', text: 'Outside opening hours' };
-    if (status.lateMinutes) return { color: 'warning.main', text: describe(status.lateMinutes) + ' late' };
-    if (status.overdueMinutes)
-      return { color: 'error.main', text: 'Overdue ' + describe(status.overdueMinutes) };
-    if (status.minutesAvailable <= 120) {
-      const h = Math.floor(status.minutesAvailable / 60);
-      const m = status.minutesAvailable % 60;
-      return {
-        color: 'text.primary',
-        text: 'Available for ' + (h ? h + ' hr' : '') + (h && m ? ' ' : '') + (m ? m + ' min' : ''),
-      };
+    for (const room of rooms) {
+      const rId = String(room.id);
+      const status = getRoomAvailability(rId, byRoom.get(rId) ?? [], roomRequest);
+      if (status.occupied) {
+        map.set(rId, {
+          color: status.reserved ? 'warning.light' : 'error.main',
+          text: status.reserved ? 'Reserved' : 'Occupied',
+        });
+      } else if (status.minutesAvailable === 0) {
+        map.set(rId, { color: 'text.secondary', text: 'Outside opening hours' });
+      } else if (status.lateMinutes) {
+        map.set(rId, { color: 'warning.main', text: describe(status.lateMinutes) + ' late' });
+      } else if (status.overdueMinutes) {
+        map.set(rId, { color: 'error.main', text: 'Overdue ' + describe(status.overdueMinutes) });
+      } else if (status.minutesAvailable <= 120) {
+        const h = Math.floor(status.minutesAvailable / 60);
+        const m = status.minutesAvailable % 60;
+        map.set(rId, {
+          color: 'text.primary',
+          text: 'Available for ' + (h ? h + ' hr' : '') + (h && m ? ' ' : '') + (m ? m + ' min' : ''),
+        });
+      } else {
+        map.set(rId, null);
+      }
     }
-    return null;
-  };
+    return map;
+  }, [availabilityReady, hoursReady, startClock, startDate, dayBookings, rooms, roomRequest]);
+
+  const getRoomStatus = (rId: string) => roomStatusById.get(rId) ?? null;
 
   const shouldHighlightReserve = useMemo(() => {
     if (!startDate || !startClock) return false;

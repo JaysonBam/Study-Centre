@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { Button, TextField, Box } from '@mui/material';
+import { Button, TextField, Box, CircularProgress } from '@mui/material';
 import {
   Add as AddIcon,
   Search as SearchIcon,
@@ -14,6 +14,7 @@ interface TopToolbarProps {
   selectedDate: Date;
   onDateChange: (d: Date) => void;
   onBookClick: () => void;
+  bookOpening?: boolean;
   onSearchClick?: () => void;
   currentUser?: string;
   onUserChange?: (name: string) => void;
@@ -26,6 +27,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   selectedDate,
   onDateChange,
   onBookClick,
+  bookOpening = false,
   onSearchClick,
   currentUser,
   onUserChange,
@@ -86,8 +88,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         <Button
           variant="contained"
           size="small"
-          startIcon={<AddIcon />}
+          startIcon={bookOpening ? <CircularProgress size={14} color="inherit" /> : <AddIcon />}
           onClick={onBookClick}
+          disabled={bookOpening}
           color="primary"
         >
           BOOK

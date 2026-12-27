@@ -364,6 +364,142 @@ test('a stale maintenance toggle keeps the other workstation labels and displays
   expect((await db.query('select dynamic_labels from rooms where id = 1')).rows).toEqual([{ dynamic_labels: ['Other issue'] }])
 })
 
+test('confirmed reserve and update render immediately while reconciliation is delayed, and rejected writes never mutate the grid', async ({
+  page,
+  context,
+}) => {
+  await seedBookingsClock('10:00')
+  await prepareContext(context, accounts.user)
+  await page.goto('/bookings')
+  await expect(page.getByRole('button', { name: 'BOOK', exact: true })).toBeVisible()
+
+  // Hold post-write day reconciliation GETs until we verify immediate confirmed UI updates.
+  let holdDayReads = false
+  const heldDayReads: Array<() => void> = []
+  await page.route('**/rest/v1/bookings*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (holdDayReads && req.method() === 'GET' && url.searchParams.get('select')?.includes('courses(')) {
+      await new Promise<void>((resolve) => heldDayReads.push(resolve))
+    }
+    return route.fallback()
+  })
+
+  await page.getByRole('button', { name: 'BOOK', exact: true }).click()
+  const panel = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: /^New Booking/ }) })
+  await panel.getByLabel('Room', { exact: true }).click()
+  await page.getByRole('option', { name: /^Room 1/ }).click()
+  await panel.getByLabel('Start Time', { exact: true }).fill('13:00')
+  await panel.getByLabel('Duration', { exact: true }).click()
+  await page.getByRole('option', { name: /^30 mins/ }).click()
+  await panel.getByLabel('Staff Name', { exact: true }).fill('Confirmed desk')
+  await panel
+    .locator('.MuiFormControl-root')
+    .filter({ has: page.locator('label').filter({ hasText: /^Course$/ }) })
+    .locator('.MuiSelect-select')
+    .click()
+  await page.getByRole('option', { name: 'Course 1', exact: true }).click()
+
+  holdDayReads = true
+  await panel.getByRole('button', { name: 'Reserve', exact: true }).click()
+  // Dialog closes immediately and confirmed booking is visible even while day reconciliation is still pending.
+  await expect(panel).not.toBeVisible()
+  await expect(page.locator('main').getByText('Confirmed desk', { exact: true })).toBeVisible()
+
+  // Release background reconciliation and verify concurrent conflict rejects without mutating the grid.
+  holdDayReads = false
+  while (heldDayReads.length) heldDayReads.shift()!()
+
+  await page.getByRole('button', { name: 'BOOK', exact: true }).click()
+  await panel.getByLabel('Room', { exact: true }).click()
+  await page.getByRole('option', { name: /^Room 1/ }).click()
+  await panel.getByLabel('Start Time', { exact: true }).fill('14:00')
+  await panel.getByLabel('Duration', { exact: true }).click()
+  await page.getByRole('option', { name: /^30 mins/ }).click()
+  await panel.getByLabel('Staff Name', { exact: true }).fill('Rejected desk')
+  await panel
+    .locator('.MuiFormControl-root')
+    .filter({ has: page.locator('label').filter({ hasText: /^Course$/ }) })
+    .locator('.MuiSelect-select')
+    .click()
+  await page.getByRole('option', { name: 'Course 1', exact: true }).click()
+  // Another workstation takes the slot before Reserve executes.
+  await db.exec(
+    "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '14:00', '14:30', 'Other workstation', 'Reserved')",
+  )
+  await panel.getByRole('button', { name: 'Reserve', exact: true }).click()
+  await expect(panel.getByText('This time slot is already booked.', { exact: true })).toBeVisible()
+  await expect(page.locator('main').getByText('Rejected desk', { exact: true })).not.toBeVisible()
+})
+
+test('reclaim save does not hide a late reservation that another workstation moved to another room', async ({
+  page,
+  context,
+}) => {
+  await seedBookingsClock('10:20')
+  await db.exec(`
+    insert into rooms(name, max_people, min_people) values ('Room 2', 8, 1);
+    insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state)
+      values (1, 1, '2026-10-02', '10:00', '11:00', 'Moved late booking', 'Reserved');
+  `)
+  await prepareContext(context, accounts.user)
+  await page.goto('/bookings')
+  await expect(page.locator('main').getByText('Moved late booking', { exact: true })).toBeVisible()
+
+  let holdDayReads = false
+  const heldDayReads: Array<() => void> = []
+  await page.route('**/rest/v1/bookings*', async (route) => {
+    const req = route.request()
+    const url = new URL(req.url())
+    if (holdDayReads && req.method() === 'GET' && url.searchParams.get('select')?.includes('courses(')) {
+      await new Promise<void>((resolve) => heldDayReads.push(resolve))
+    }
+    return route.fallback()
+  })
+
+  await page.getByRole('button', { name: 'BOOK', exact: true }).click()
+  const panel = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: /^New Booking/ }) })
+  await panel.getByLabel('Room', { exact: true }).click()
+  await page.getByRole('option', { name: /^Room 1/ }).click()
+  await panel.getByLabel('Start Time', { exact: true }).fill('10:00')
+  await panel.getByLabel('Duration', { exact: true }).click()
+  await page.getByRole('option', { name: /^60 mins/ }).click()
+  await panel.getByLabel('Staff Name', { exact: true }).fill('New Room 1 booking')
+  await panel
+    .locator('.MuiFormControl-root')
+    .filter({ has: page.locator('label').filter({ hasText: /^Course$/ }) })
+    .locator('.MuiSelect-select')
+    .click()
+  await page.getByRole('option', { name: 'Course 1', exact: true }).click()
+  await panel.getByRole('button', { name: 'Reserve', exact: true }).click()
+
+  const overwriteDialog = page
+    .getByRole('dialog')
+    .filter({ has: page.getByRole('heading', { name: 'Overwrite Late Booking?', exact: true }) })
+  await expect(overwriteDialog).toBeVisible()
+
+  // Another workstation moves the late reservation to Room 2 before reclaim executes.
+  await db.exec("update bookings set room_id = 2 where booked_by = 'Moved late booking'")
+
+  holdDayReads = true
+  await overwriteDialog.getByRole('button', { name: 'Yes', exact: true }).click()
+  await expect(panel).not.toBeVisible()
+  // The confirmed replacement must render immediately even while day reconciliation is delayed.
+  await expect(page.locator('main').getByText('New Room 1 booking', { exact: true })).toBeVisible()
+
+  holdDayReads = false
+  while (heldDayReads.length) heldDayReads.shift()!()
+  await expect(page.locator('main').getByText('New Room 1 booking', { exact: true })).toBeVisible()
+  await expect(page.locator('main').getByText('Moved late booking', { exact: true })).toBeVisible()
+  const { rows } = await db.query(
+    "select room_id, booked_by from bookings where booking_day = '2026-10-02' order by room_id",
+  )
+  expect(rows).toEqual([
+    { room_id: 1, booked_by: 'New Room 1 booking' },
+    { room_id: 2, booked_by: 'Moved late booking' },
+  ])
+})
+
 test('delayed collection project responses cannot overwrite or close a newly selected project', async ({
   page,
   context,

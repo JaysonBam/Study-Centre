@@ -14,11 +14,13 @@ export type StateChangeDetail = {
   time: number; // minutes difference
 };
 
+export const isLoggingEnabled = () => import.meta.env.VITE_LOGGING_ENABLED === 'true';
+
 export const logEvent = async (
   eventType: 'booking_create' | 'state_change',
   detail: BookingCreateDetail | StateChangeDetail,
 ) => {
-  if (import.meta.env.VITE_LOGGING_ENABLED !== 'true') return;
+  if (!isLoggingEnabled()) return;
 
   try {
     const { error } = await supabase.from('logs').insert({

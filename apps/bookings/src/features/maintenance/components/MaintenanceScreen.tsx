@@ -13,6 +13,7 @@ import {
   Chip,
   Card,
   CardContent,
+  CircularProgress,
 } from '@mui/material';
 import { useLayout } from '@/shared/context/LayoutContext';
 import CheckCircleIcon from '@mui/icons-material/CheckCircle';
@@ -215,7 +216,8 @@ const MaintenanceRoom = memo(function MaintenanceRoom({
   onSaved: (room: Room) => void;
   onFailure: () => void;
 }) {
-  const [saving, setSaving] = useState(false);
+  const [savingIssue, setSavingIssue] = useState<string | null>(null);
+  const saving = savingIssue !== null;
   const toggleIssue = async (issueLabel: string, issueEmoji: string) => {
     if (saving) return;
     const fullLabel = `${issueLabel} ${issueEmoji}`;
@@ -229,7 +231,7 @@ const MaintenanceRoom = memo(function MaintenanceRoom({
       newLabels = [...currentLabels, fullLabel];
     }
 
-    setSaving(true);
+    setSavingIssue(issueLabel);
     try {
       const { data, error } = await writeRoom(
         room.id,
@@ -241,7 +243,7 @@ const MaintenanceRoom = memo(function MaintenanceRoom({
     } catch {
       onFailure();
     } finally {
-      setSaving(false);
+      setSavingIssue(null);
     }
   };
 
@@ -314,10 +316,13 @@ const MaintenanceRoom = memo(function MaintenanceRoom({
                   sx={{
                     fontSize: '1.1rem',
                     lineHeight: 1,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
                     filter: isChecked ? 'none' : 'grayscale(100%) opacity(0.5)',
                   }}
                 >
-                  {issue.emoji}
+                  {savingIssue === issue.label ? <CircularProgress size={16} color="inherit" /> : issue.emoji}
                 </Typography>
               </Button>
             );

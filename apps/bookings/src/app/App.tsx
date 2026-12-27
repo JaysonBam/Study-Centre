@@ -1,5 +1,6 @@
 import { getSession, signOut, onAuthStateChange } from '@/api/auth';
 import { getCurrentProfile } from '@/api/profiles';
+import { clearScheduleBootstrap, prefetchScheduleBootstrap } from '@/api/scheduleBootstrap';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { Box, Toolbar } from '@mui/material';
 import { useEffect, useState } from 'react';
@@ -48,6 +49,7 @@ function Layout({
   useEffect(() => {
     let cancelled = false;
     let checking = false;
+    let didPrefetch = false;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     const getProfile = async () => {
       if (checking || cancelled) return;
@@ -57,12 +59,17 @@ function Layout({
           data: { session },
           error: sessionError,
         } = await getSession();
+        if (session?.user.email && !sessionError && !didPrefetch && location.pathname === '/bookings') {
+          didPrefetch = true;
+          prefetchScheduleBootstrap();
+        }
         const { data: profile, error } =
           session?.user.email && !sessionError
             ? await getCurrentProfile(session.user.email)
             : { data: null, error: null };
         if (cancelled) return;
         if (!session || !profile || error || !hasProfileAccess(profile)) {
+          clearScheduleBootstrap();
           setCurrentUser(undefined);
           setLoading(true);
           navigate('/login', { replace: true });
@@ -91,6 +98,7 @@ function Layout({
         }
       } catch {
         if (!cancelled) {
+          clearScheduleBootstrap();
           setCurrentUser(undefined);
           setLoading(true);
           navigate('/login', { replace: true });
@@ -111,7 +119,9 @@ function Layout({
     document.addEventListener('visibilitychange', onVisible);
     const {
       data: { subscription },
-    } = onAuthStateChange(() => {
+    } = onAuthStateChange((event) => {
+      if (event === 'INITIAL_SESSION') return;
+      clearScheduleBootstrap();
       // Keep Supabase calls outside its auth callback to avoid a session-lock wait.
       queueMicrotask(getProfile);
     });
@@ -126,6 +136,7 @@ function Layout({
   }, [navigate, location.pathname]);
 
   const handleSignOut = async () => {
+    clearScheduleBootstrap();
     await signOut();
     navigate('/login');
   };

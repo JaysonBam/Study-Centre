@@ -1,4 +1,4 @@
-import { styled } from '@mui/material/styles';
+import { alpha, styled } from '@mui/material/styles';
 import { TableCell, TableContainer, Box, Paper } from '@mui/material';
 
 export const StyledPageContainer = styled(Box)(({ theme }) => ({
@@ -49,6 +49,23 @@ export const StyledTableContainer = styled(TableContainer)(({ theme }) => ({
     borderRadius: '6px',
     border: '2px solid transparent',
   },
+  '& .booking-empty-cell': {
+    padding: theme.spacing(0.5),
+    cursor: 'pointer',
+    position: 'relative',
+    border: `1px solid ${theme.palette.divider}`,
+    height: '30px',
+    boxSizing: 'border-box',
+    '&:hover': {
+      backgroundColor: theme.palette.action.hover,
+    },
+  },
+  '& tr[data-current-row="true"] .booking-empty-cell': {
+    backgroundColor: theme.palette.action.selected,
+    '&:hover': {
+      backgroundColor: theme.palette.action.hover,
+    },
+  },
 }));
 
 export const StyledHeaderCell = styled(TableCell)(({ theme }) => ({
@@ -61,6 +78,12 @@ export const StyledHeaderCell = styled(TableCell)(({ theme }) => ({
   textAlign: 'center',
   padding: theme.spacing(1),
   minWidth: '60px',
+  verticalAlign: 'bottom',
+  '&[data-hovered="true"]': {
+    color: theme.palette.primary.main,
+    boxShadow: `0 4px 8px ${alpha(theme.palette.primary.main, 0.12)}`,
+    zIndex: 20,
+  },
 }));
 
 export const StyledTimeCell = styled(TableCell)(({ theme }) => ({
@@ -73,6 +96,15 @@ export const StyledTimeCell = styled(TableCell)(({ theme }) => ({
   textAlign: 'center',
   padding: theme.spacing(1),
   width: '50px',
+  '&[data-current-row="true"]': {
+    color: theme.palette.secondary.main,
+    fontWeight: 'bold',
+  },
+  '&[data-hovered="true"]': {
+    color: theme.palette.primary.main,
+    boxShadow: `0 4px 8px ${alpha(theme.palette.primary.main, 0.12)}`,
+    zIndex: 21,
+  },
 }));
 
 export const StyledCornerCell = styled(TableCell)(({ theme }) => ({
@@ -121,7 +153,7 @@ export const StyledSearchPanel = styled(Paper, {
   shouldForwardProp: (prop) => prop !== 'isOpen',
 })<{ isOpen: boolean }>(({ theme, isOpen }) => ({
   width: isOpen ? '320px' : '0px',
-  transition: 'width 0.3s ease',
+  transition: 'width 0.12s ease',
   borderLeft: isOpen ? `1px solid ${theme.palette.divider}` : 'none',
   height: '100%',
   overflow: 'hidden',

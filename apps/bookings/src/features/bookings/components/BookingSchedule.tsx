@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { BookingGrid } from './BookingGrid';
 import { BookingPanel } from './BookingPanel';
 import { SearchPanel } from './SearchPanel';
@@ -7,11 +6,9 @@ import { StyledPageContainer, StyledContentContainer, StyledGridContainer } from
 import { useBookingSchedule } from '../hooks/useBookingSchedule';
 
 export function BookingsContent() {
-  const [deletedId, setDeletedId] = useState<string>();
   const {
     selectedDate,
     currentUser,
-    setCurrentUser,
     initialSearchFilter,
     setInitialSearchFilter,
     snackbarOpen,
@@ -21,22 +18,27 @@ export function BookingsContent() {
     handleStatusCountsChange,
     handleSnackbarClose,
     panelOpen,
-    setPanelOpen,
     panelData,
-    setPanelData,
+    closeBookingPanel,
     isSearchOpen,
     setIsSearchOpen,
     highlightedBookingId,
+    confirmedPatch,
     refreshGridTrigger,
-    setRefreshGridTrigger,
     creationStartTime,
-    setCreationStartTime,
     rooms,
     courses,
+    openingHours,
+    scheduleReady,
+    initialBookingsPending,
+    initialBookings,
+    scheduleBookings,
+    setScheduleBookings,
     handleBookingSelect,
     handleCellClick,
     handleBookingClick,
     handleQuickAction,
+    handleBookingUpdate,
   } = useBookingSchedule();
   return (
     <StyledPageContainer>
@@ -44,12 +46,18 @@ export function BookingsContent() {
         <StyledGridContainer>
           <BookingGrid
             selectedDate={selectedDate}
+            rooms={rooms}
+            openingHours={openingHours}
+            scheduleReady={scheduleReady}
+            initialBookingsPending={initialBookingsPending}
+            initialBookings={initialBookings}
             onCellClick={handleCellClick}
             onBookingClick={handleBookingClick}
             onQuickAction={handleQuickAction}
             onStatusCountsChange={handleStatusCountsChange}
+            onBookingsChange={setScheduleBookings}
             highlightedBookingId={highlightedBookingId}
-            deletedId={deletedId}
+            confirmedPatch={confirmedPatch}
             refreshTrigger={refreshGridTrigger}
             showToast={showToast}
           />
@@ -61,6 +69,8 @@ export function BookingsContent() {
             setInitialSearchFilter(null);
           }}
           selectedDate={selectedDate}
+          scheduleBookings={scheduleBookings}
+          rooms={rooms}
           onBookingSelect={handleBookingSelect}
           showToast={showToast}
           initialFilter={initialSearchFilter}
@@ -70,25 +80,20 @@ export function BookingsContent() {
       <BookingPanel
         key={
           panelOpen
-            ? panelData?.booking?.id
-              ? `edit-${panelData.booking.id}`
-              : `new-${panelData?.roomId || ''}-${panelData?.timeSlot || ''}`
+            ? panelData?.loadingBooking
+              ? `loading-${panelData.bookingId || ''}`
+              : panelData?.booking?.id
+                ? `edit-${panelData.booking.id}`
+                : `new-${panelData?.roomId || ''}-${panelData?.timeSlot || ''}`
             : 'closed'
         }
         open={panelOpen}
-        onClose={() => {
-          setPanelOpen(false);
-          setPanelData(null);
-          setCreationStartTime(null);
-        }}
+        onClose={closeBookingPanel}
         prefill={panelData}
         defaultStaffName={currentUser}
+        openingHours={openingHours}
         showToast={showToast}
-        onBookingUpdate={(staffName, confirmedDelete) => {
-          setDeletedId(confirmedDelete);
-          if (staffName !== undefined) setCurrentUser(staffName);
-          setRefreshGridTrigger((prev) => prev + 1);
-        }}
+        onBookingUpdate={handleBookingUpdate}
         rooms={rooms}
         courses={courses}
         creationStartTime={creationStartTime}

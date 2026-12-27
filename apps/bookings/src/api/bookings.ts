@@ -64,7 +64,8 @@ export const endEarlierBookings = (
       .eq('room_id', roomId)
       .eq('booking_day', bookingDay)
       .lt('start_time', startTime)
-      .neq('state', 'Ended'),
+      .neq('state', 'Ended')
+      .select('id, end_time'),
   );
 
 async function changeBooking(id: string | number, updates?: Record<string, unknown>) {
@@ -90,7 +91,7 @@ export const extendBookingGroup = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('extend_booking_group', parameters));
 
 export const deleteBookingGroup = (bulkBookingId: string) =>
-  apiResult(supabase.from('bookings').delete().eq('bulk_booking_id', bulkBookingId));
+  apiResult(supabase.from('bookings').delete().eq('bulk_booking_id', bulkBookingId).select('id'));
 
 export const searchBookingsForDate = (bookingDay: string) =>
   apiResult(
@@ -129,14 +130,16 @@ export const getBookingHandover = (id: string | number) =>
 export const updateBookingGroupState = (bulkBookingId: string, updates: Record<string, unknown>) =>
   apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId));
 
-export function subscribeToBookings(date: string, onChange: () => void) {
+export function subscribeToBookings(date: string, onChange: () => void, onSubscribed?: () => void) {
   const channel = supabase.channel(`bookings_realtime_${date}_${Date.now()}`);
   channel
     .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, (payload) => {
       if ((payload.new && 'booking_day' in payload.new && payload.new.booking_day === date) || payload.old)
         onChange();
     })
-    .subscribe(() => {});
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') onSubscribed?.();
+    });
   return () => {
     void channel.unsubscribe();
   };
