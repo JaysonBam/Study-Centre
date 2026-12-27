@@ -1,8 +1,9 @@
 import { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
-import { AppProviders, WorkspaceProviders } from '@/app/providers/AppProviders';
+import { AppProviders } from '@/app/providers/AppProviders';
 import { AuthGuard } from '@/app/guards/AuthGuard';
-import { Layout } from '@/app/layout/Layout';
+
+const Workspace = lazy(() => import('./Workspace'));
 
 const Dashboard = lazy(() =>
   import('@/pages/dashboard/DashboardPage').then((module) => ({ default: module.Dashboard })),
@@ -53,9 +54,7 @@ export default function App() {
             path="/"
             element={
               <AuthGuard>
-                <WorkspaceProviders>
-                  <Layout />
-                </WorkspaceProviders>
+                <Workspace />
               </AuthGuard>
             }
           >

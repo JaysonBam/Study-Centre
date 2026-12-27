@@ -55,19 +55,22 @@ export const LocalHelperProvider = ({ children }: { children: ReactNode }) => {
 
   useEffect(() => {
     const initialProbe = window.setTimeout(() => void probe(), 0);
-    const interval = window.setInterval(() => void probe(), state === 'connected' ? 30_000 : 60_000);
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') void probe();
     };
     window.addEventListener('focus', handleVisibility);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.clearInterval(interval);
       window.clearTimeout(initialProbe);
       activeProbe.current?.abort();
       window.removeEventListener('focus', handleVisibility);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
+  }, [probe]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => void probe(), state === 'connected' ? 30_000 : 60_000);
+    return () => window.clearInterval(interval);
   }, [probe, state]);
 
   const setPort = useCallback((nextPort: number) => {

@@ -423,14 +423,18 @@ await test('live correspondence displays before cache writes finish, while write
 });
 
 await test('correspondence cache is account scoped and attachment updates invalidate it', async () => {
-  reset(); await api.loadProjectGmailMessages('TEST1');
+  reset();
+  const [message] = await api.loadProjectGmailMessages('TEST1');
+  assert.deepEqual(fixture.requests.map(r => r.name), ['project_gmail_messages']);
+  assert.equal(message.body, 'Please print the fixture.');
+  assert.deepEqual(message.attachments, fixture.attachments.map(a => ({ ...a, savedFilename: null, downloadError: null })));
   const count = fixture.requests.length;
   await api.loadProjectGmailMessages('TEST1'); assert.equal(fixture.requests.length, count);
   await api.updateAttachmentDownloadStatus({ projectId:'TEST1', attachment: fixture.attachments[0], status:'downloaded' });
   const afterWrite = fixture.requests.length;
-  await api.loadProjectGmailMessages('TEST1'); assert.equal(fixture.requests.length, afterWrite + 2);
+  await api.loadProjectGmailMessages('TEST1'); assert.equal(fixture.requests.length, afterWrite + 1);
   owner = { ...owner, id:'another-account' };
-  await api.loadProjectGmailMessages('TEST1'); assert.equal(fixture.requests.length, afterWrite + 4);
+  await api.loadProjectGmailMessages('TEST1'); assert.equal(fixture.requests.length, afterWrite + 2);
 });
 
 await test('selected attachment preparation skips unrelated correspondence reads and retains ownership enforcement', async () => {

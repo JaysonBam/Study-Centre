@@ -177,36 +177,18 @@ export const deleteProjectGmailThreadRecord = async (projectId: string) => {
 };
 
 export const getProjectGmailMessages = async (projectId: string): Promise<GmailThreadMessage[]> => {
-  const [{ data: messageRows, error: messageError }, { data: attachmentRows, error: attachmentError }] =
-    await Promise.all([
-      supabase
-        .from('project_gmail_messages')
-        .select('*')
-        .eq('project_id', projectId)
-        .order('message_date', { ascending: true }),
-      supabase.from('project_gmail_attachments').select('*').eq('project_id', projectId),
-    ]);
-  if (messageError) throw new Error(messageError.message || 'Cached Gmail messages could not be loaded.');
-  if (attachmentError)
-    throw new Error(attachmentError.message || 'Gmail attachment details could not be loaded.');
-
-  const attachmentsByMessage = new Map<string, GmailThreadAttachment[]>();
-  (attachmentRows || []).forEach((row) => {
-    const messageId = String(row.gmail_message_id || '');
-    const attachments = attachmentsByMessage.get(messageId) || [];
-    attachments.push({
-      messageId,
-      attachmentId: row.gmail_attachment_id || null,
-      partId: row.mime_part_id || '',
-      filename: row.filename || '',
-      mimeType: row.mime_type || 'application/octet-stream',
-      size: Number(row.size_bytes || 0),
-      downloadStatus: row.download_status || 'pending',
-      savedFilename: row.saved_filename || null,
-      downloadError: row.download_error || null,
-    });
-    attachmentsByMessage.set(messageId, attachments);
-  });
+  const { data: messageRows, error } = await supabase
+    .from('project_gmail_messages')
+    .select(
+      `gmail_message_id,gmail_thread_id,sender_name,sender_email,recipient_emails,subject,body_text,
+       message_date,direction,has_attachments,message_id_header,references_header,
+       attachments:project_gmail_attachments(
+         gmail_attachment_id,mime_part_id,filename,mime_type,size_bytes,download_status,saved_filename,download_error
+       )`,
+    )
+    .eq('project_id', projectId)
+    .order('message_date', { ascending: true });
+  if (error) throw new Error(error.message || 'Cached Gmail messages could not be loaded.');
 
   return (messageRows || []).map((row) => ({
     id: row.gmail_message_id,
@@ -221,7 +203,17 @@ export const getProjectGmailMessages = async (projectId: string): Promise<GmailT
     hasAttachments: Boolean(row.has_attachments),
     messageIdHeader: row.message_id_header || '',
     referencesHeader: row.references_header || '',
-    attachments: attachmentsByMessage.get(row.gmail_message_id) || [],
+    attachments: row.attachments.map((attachment) => ({
+      messageId: row.gmail_message_id,
+      attachmentId: attachment.gmail_attachment_id || null,
+      partId: attachment.mime_part_id || '',
+      filename: attachment.filename || '',
+      mimeType: attachment.mime_type || 'application/octet-stream',
+      size: Number(attachment.size_bytes || 0),
+      downloadStatus: attachment.download_status || 'pending',
+      savedFilename: attachment.saved_filename || null,
+      downloadError: attachment.download_error || null,
+    })),
   }));
 };
 

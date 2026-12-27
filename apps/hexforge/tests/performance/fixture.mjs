@@ -149,9 +149,13 @@ export function createFixture({ delay = 120, threadCount = 30, tailDelay = 480, 
       const select = url.searchParams.get('select');
       if (select && select !== '*') {
         const withParts = select.includes('parts!parts_projectId_fkey(printStatus)');
-        const columns = select.replace(/parts!parts_projectId_fkey\(printStatus\)/, '').split(',').filter(Boolean);
+        const embedded = select.match(/attachments:project_gmail_attachments\(([^)]+)\)/);
+        const columns = select.replace(embedded?.[0] ?? '', '').replace(/parts!parts_projectId_fkey\(printStatus\)/, '').split(',').filter(Boolean);
         payload = payload.map(row => ({
           ...Object.fromEntries(columns.map(column => { const [alias, source = alias] = column.split(':'); return [alias, row[source]]; })),
+          ...(embedded ? { attachments: attachmentRows
+            .filter(a => a.project_id === row.project_id && a.gmail_message_id === row.gmail_message_id)
+            .map(a => Object.fromEntries(embedded[1].split(',').map(key => [key, a[key]]))) } : {}),
           ...(withParts ? { parts: parts.filter(part => part.projectId === row.id).map(part => ({ printStatus: part.printStatus })) } : {})
         }));
       }
