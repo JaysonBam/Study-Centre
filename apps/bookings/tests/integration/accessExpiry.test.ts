@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test, { after, before } from 'node:test'
-import { setTimeout } from 'node:timers/promises'
 import { readFile } from 'node:fs/promises'
 import { accessDurations, formatAccessExpiry, hasProfileAccess } from '../../src/features/access/model/accessExpiry.ts'
 import { accounts, asAccount, createAccessDatabase } from '../helpers/accessDatabase.ts'
@@ -101,10 +100,14 @@ test('reactivation preserves the profile and permissions and renews from now', a
   assert.equal((await asUser('select access_expires_at from profiles')).rows[0].access_expires_at, null)
 })
 
-test('time passing expires access without logout, token refresh, cleanup or scheduled jobs', async () => {
+test('time passing expires access without logout, token refresh, cleanup or scheduled jobs', async t => {
+  // PGlite reads the host clock for PostgreSQL's now().
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
   await db.query("update profiles set access_expires_at=now()+interval '100 milliseconds' where email=$1", [accounts.user.email])
+  now += 99
   assert.equal((await asUser('select * from bookings')).rows.length, 1)
-  await setTimeout(150)
+  now += 1
   assert.equal((await asUser('select * from bookings')).rows.length, 0)
   for (const table of ['profiles', 'bookings', 'rooms', 'courses', 'settings', 'bugs', 'logs']) {
     assert.equal((await asUser(`select * from ${table}`)).rows.length, 0, table)
