@@ -26,11 +26,14 @@ export function createPrintingRequest(options: {
         ...(init.headers || {}),
       },
     });
-    const payload = (await response.json().catch(() => ({}))) as PrintingResponse<T>;
-    if (!response.ok)
+    const payload = (await response.json().catch(() => null)) as PrintingResponse<T> | null;
+    if (!response.ok || payload?.error)
       throw new Error(
-        payload.error_description || payload.error || `${options.failure} (${response.status})`,
+        payload?.error_description || payload?.error || `${options.failure} (${response.status})`,
       );
-    return payload.data as T;
+    // Only profile deletion acknowledges success with { data: null }.
+    if (payload?.data === undefined || (payload.data === null && init.method !== 'DELETE'))
+      throw new Error(`${options.failure}: invalid response.`);
+    return payload.data;
   };
 }
