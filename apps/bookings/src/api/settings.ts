@@ -5,7 +5,7 @@ export const getTestingClock = () =>
   apiResult(supabase.from('settings').select('value').eq('key', 'testing_clock').maybeSingle());
 
 export const saveSetting = (record: Record<string, unknown>) =>
-  apiResult(supabase.from('settings').upsert(record));
+  apiResult(supabase.from('settings').upsert(record).select('key').single());
 
 export const getOperationHours = () =>
   apiResult(supabase.from('settings').select('value').eq('key', 'operation_hours').maybeSingle());

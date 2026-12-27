@@ -120,6 +120,10 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
         const dot = value.indexOf('.')
         const operator = value.slice(0, dot)
         const operand = value.slice(dot + 1)
+        if (/^[a-z_]+$/.test(key) && value === 'is.null') {
+          filters.push(key + ' is null')
+          continue
+        }
         if (!/^[a-z_]+$/.test(key) || (!operators[operator] && operator !== 'in')) throw new Error(`Unsupported fixture filter ${key}`)
         values.push(operator === 'in' ? operand.slice(1, -1).split(',') : operand)
         filters.push(operator === 'in' ? `${key}=any($${values.length})` : `${key}${operators[operator]}$${values.length}`)

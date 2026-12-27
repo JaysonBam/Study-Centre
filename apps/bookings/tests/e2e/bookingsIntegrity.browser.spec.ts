@@ -326,6 +326,44 @@ test('settings reports rejected writes, retains unfinished edits and pending del
   expect(roomRows).toEqual([{ name: 'Room 1 Renamed', dynamic_labels: ['Lights 💡'] }])
 })
 
+test('one room edit writes only that field and a stale edit cannot overwrite another desk', async ({ page, context }) => {
+  await db.exec("insert into rooms(name, max_people, min_people) values ('Room 2', 6, 1)")
+  await prepareContext(context, accounts.admin)
+  await page.goto('/settings')
+  const name = page.locator('input[value="Room 1"]')
+  const save = page.getByRole('button', { name: 'Save All Changes' })
+  await expect(save).toBeEnabled()
+  await name.fill('Studio')
+  await db.exec("update rooms set max_people = 12 where id = 1; update rooms set name = 'Other desk' where name = 'Room 2'")
+  const writes: unknown[] = []
+  page.on('request', request => {
+    if (request.url().includes('/rest/v1/') && request.method() !== 'GET') writes.push(request.postDataJSON())
+  })
+  await save.click()
+  await expect(page.getByText('All settings saved successfully')).toBeVisible()
+  expect(writes).toEqual([{ name: 'Studio' }])
+  expect((await db.query('select name, max_people from rooms order by id')).rows).toEqual([
+    { name: 'Studio', max_people: 12 }, { name: 'Other desk', max_people: 6 },
+  ])
+  await page.locator('input[value="Room 2"]').fill('Stale')
+  await save.click()
+  await expect(page.getByText(/Could not update room/)).toBeVisible()
+  expect(writes).toEqual([{ name: 'Studio' }, { name: 'Stale' }])
+  expect((await db.query("select id from rooms where name = 'Other desk'")).rows).toHaveLength(1)
+})
+
+test('a stale maintenance toggle keeps the other workstation labels and displays no unconfirmed issue', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  await page.goto('/maintenance')
+  const lights = page.getByTitle('Lights').first()
+  await expect(lights).toBeVisible()
+  await db.exec("update rooms set dynamic_labels = array['Other issue'] where id = 1")
+  await lights.click()
+  await expect(page.getByText(/Room update failed/)).toBeVisible()
+  await expect(lights).not.toHaveClass(/MuiButton-contained/)
+  expect((await db.query('select dynamic_labels from rooms where id = 1')).rows).toEqual([{ dynamic_labels: ['Other issue'] }])
+})
+
 test('delayed collection project responses cannot overwrite or close a newly selected project', async ({
   page,
   context,

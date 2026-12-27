@@ -25,8 +25,17 @@ export const listConflictSlots = (bookingDay: string) =>
     supabase.from('bookings').select('id, room_id, start_time, end_time').eq('booking_day', bookingDay),
   );
 
-export const createBookings = (records: Record<string, unknown> | Record<string, unknown>[]) =>
-  apiResult(supabase.from('bookings').insert(records));
+export async function createBookings(records: Record<string, unknown> | Record<string, unknown>[]) {
+  const result = await apiResult(supabase.from('bookings').insert(records).select('id'));
+  if (
+    !result.error &&
+    (result.data?.length !== (Array.isArray(records) ? records.length : 1) ||
+      result.data.some((row) => !row.id))
+  ) {
+    return { data: null, error: { message: 'Booking creation was not confirmed. Refresh the schedule.' } };
+  }
+  return result;
+}
 
 export const updateBookingGroup = (bulkBookingId: string, updates: Record<string, unknown>) =>
   apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId).select('id'));
@@ -58,11 +67,18 @@ export const endEarlierBookings = (
       .neq('state', 'Ended'),
   );
 
-export const deleteBooking = (id: string | number) =>
-  apiResult(supabase.from('bookings').delete().eq('id', id));
+async function changeBooking(id: string | number, updates?: Record<string, unknown>) {
+  const query = updates ? supabase.from('bookings').update(updates) : supabase.from('bookings').delete();
+  const result = await apiResult(query.eq('id', id).select('id').single());
+  if (result.error?.code === 'PGRST116' || (!result.error && String(result.data?.id) !== String(id))) {
+    return { data: null, error: { message: 'Booking changed or unavailable. Refresh the schedule.' } };
+  }
+  return result;
+}
 
+export const deleteBooking = (id: string | number) => changeBooking(id);
 export const updateBooking = (id: string | number, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('bookings').update(updates).eq('id', id));
+  changeBooking(id, updates);
 
 export const saveBookingWithReclaim = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('save_booking_with_reclaim', parameters));

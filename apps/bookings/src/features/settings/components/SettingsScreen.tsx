@@ -1,3 +1,5 @@
+import { memo } from 'react';
+import type { RoomRow } from '../model/settingsEditorModel';
 import { DateInput } from '@/shared/ui/DateInput';
 import { TimeInput } from '@/shared/ui/TimeInput';
 import {
@@ -34,6 +36,7 @@ import { useSettingsEditor } from '../hooks/useSettingsEditor';
 
 export default function SettingsPage() {
   const {
+    ready,
     savingAll,
     loadingRooms,
     loadingCourses,
@@ -64,7 +67,6 @@ export default function SettingsPage() {
     createCourse,
     deleteCourse,
     deleteRoom,
-    handleToggleRoomField,
     createRoom,
     saveAllRooms,
   } = useSettingsEditor();
@@ -101,13 +103,19 @@ export default function SettingsPage() {
             color="primary"
             startIcon={<SaveIcon />}
             onClick={saveAllRooms}
-            disabled={savingAll}
+            disabled={!ready || loadingRooms || loadingCourses || savingAll}
           >
             Save All Changes
           </Button>
         </Paper>
 
-        <Grid container spacing={3}>
+        <Grid
+          component="fieldset"
+          disabled={!ready || savingAll}
+          sx={{ border: 0, p: 0, minWidth: 0 }}
+          container
+          spacing={3}
+        >
           <Grid item xs={12} md={6}>
             <Paper sx={{ p: 3, height: '100%' }}>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
@@ -214,93 +222,14 @@ export default function SettingsPage() {
                   </TableHead>
                   <TableBody>
                     {rooms.map((r) => (
-                      <TableRow key={r.id} hover>
-                        <TableCell>
-                          <TextField
-                            value={r.name}
-                            onChange={(e) =>
-                              setRooms((s) =>
-                                s.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)),
-                              )
-                            }
-                            size="small"
-                            variant="standard"
-                            fullWidth
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <TextField
-                            type="number"
-                            value={r.max_people ?? ''}
-                            onChange={(e) =>
-                              setRooms((s) =>
-                                s.map((x) =>
-                                  x.id === r.id
-                                    ? { ...x, max_people: e.target.value ? Number(e.target.value) : null }
-                                    : x,
-                                ),
-                              )
-                            }
-                            size="small"
-                            variant="standard"
-                            fullWidth
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <TextField
-                            type="number"
-                            value={r.min_people ?? ''}
-                            onChange={(e) =>
-                              setRooms((s) =>
-                                s.map((x) =>
-                                  x.id === r.id
-                                    ? { ...x, min_people: e.target.value ? Number(e.target.value) : null }
-                                    : x,
-                                ),
-                              )
-                            }
-                            size="small"
-                            variant="standard"
-                            fullWidth
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <TextField
-                            value={borrowableInputs[r.id] ?? (r.borrowable_items ?? []).join(', ')}
-                            onChange={(e) => setBorrowableInputs((s) => ({ ...s, [r.id]: e.target.value }))}
-                            onBlur={(e) => {
-                              const parsed = e.target.value
-                                .split(',')
-                                .map((s) => s.trim())
-                                .filter(Boolean);
-                              setRooms((s) =>
-                                s.map((x) =>
-                                  x.id === r.id
-                                    ? { ...x, borrowable_items: parsed.length ? parsed : null }
-                                    : x,
-                                ),
-                              );
-                              setBorrowableInputs((s) => ({ ...s, [r.id]: parsed.join(', ') }));
-                            }}
-                            placeholder="e.g. Projector, PC"
-                            size="small"
-                            variant="standard"
-                            fullWidth
-                          />
-                        </TableCell>
-                        <TableCell align="center">
-                          <Checkbox
-                            checked={!!r.is_available}
-                            onChange={(e) => handleToggleRoomField(r.id, 'is_available', e.target.checked)}
-                            size="small"
-                          />
-                        </TableCell>
-                        <TableCell align="right">
-                          <IconButton size="small" color="error" onClick={() => deleteRoom(r.id)}>
-                            <DeleteIcon fontSize="small" />
-                          </IconButton>
-                        </TableCell>
-                      </TableRow>
+                      <RoomFields
+                        key={r.id}
+                        r={r}
+                        borrowable={borrowableInputs[r.id]}
+                        setRooms={setRooms}
+                        setBorrowableInputs={setBorrowableInputs}
+                        deleteRoom={deleteRoom}
+                      />
                     ))}
                     <NewRoomRow onCreate={createRoom} />
                   </TableBody>
@@ -391,3 +320,98 @@ export default function SettingsPage() {
     </Box>
   );
 }
+
+const RoomFields = memo(function RoomFields({
+  r,
+  borrowable,
+  setRooms,
+  setBorrowableInputs,
+  deleteRoom,
+}: {
+  r: RoomRow;
+  borrowable: string;
+} & Pick<ReturnType<typeof useSettingsEditor>, 'setRooms' | 'setBorrowableInputs' | 'deleteRoom'>) {
+  return (
+    <TableRow hover>
+      <TableCell>
+        <TextField
+          value={r.name}
+          onChange={(e) =>
+            setRooms((s) => s.map((x) => (x.id === r.id ? { ...x, name: e.target.value } : x)))
+          }
+          size="small"
+          variant="standard"
+          fullWidth
+        />
+      </TableCell>
+      <TableCell>
+        <TextField
+          type="number"
+          value={r.max_people ?? ''}
+          onChange={(e) =>
+            setRooms((s) =>
+              s.map((x) =>
+                x.id === r.id ? { ...x, max_people: e.target.value ? Number(e.target.value) : null } : x,
+              ),
+            )
+          }
+          size="small"
+          variant="standard"
+          fullWidth
+        />
+      </TableCell>
+      <TableCell>
+        <TextField
+          type="number"
+          value={r.min_people ?? ''}
+          onChange={(e) =>
+            setRooms((s) =>
+              s.map((x) =>
+                x.id === r.id ? { ...x, min_people: e.target.value ? Number(e.target.value) : null } : x,
+              ),
+            )
+          }
+          size="small"
+          variant="standard"
+          fullWidth
+        />
+      </TableCell>
+      <TableCell>
+        <TextField
+          value={borrowable ?? (r.borrowable_items ?? []).join(', ')}
+          onChange={(e) => setBorrowableInputs((s) => ({ ...s, [r.id]: e.target.value }))}
+          onBlur={(e) => {
+            const parsed = e.target.value
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            setRooms((s) =>
+              s.map((x) => (x.id === r.id ? { ...x, borrowable_items: parsed.length ? parsed : null } : x)),
+            );
+            setBorrowableInputs((s) => ({ ...s, [r.id]: parsed.join(', ') }));
+          }}
+          placeholder="e.g. Projector, PC"
+          size="small"
+          variant="standard"
+          fullWidth
+        />
+      </TableCell>
+      <TableCell align="center">
+        <Checkbox
+          checked={!!r.is_available}
+          onChange={(e) =>
+            setRooms((current) =>
+              current.map((row) => (row.id === r.id ? { ...row, is_available: e.target.checked } : row)),
+            )
+          }
+          size="small"
+        />
+      </TableCell>
+      <TableCell align="right">
+        <IconButton size="small" color="error" onClick={() => deleteRoom(r.id)}>
+          <DeleteIcon fontSize="small" />
+        </IconButton>
+      </TableCell>
+    </TableRow>
+  );
+});
