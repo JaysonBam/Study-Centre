@@ -30,17 +30,14 @@ export const detectSlicerPaths = async (): Promise<{
     programFiles ? path.join(programFiles, 'UltiMaker Cura 5.9.0', 'UltiMaker-Cura.exe') : undefined,
     localAppData ? path.join(localAppData, 'Programs', 'UltiMaker Cura', 'UltiMaker-Cura.exe') : undefined,
   ];
-  let bambuStudioPath: string | null = null;
-  let curaPath: string | null = null;
-  for (const candidate of bambuCandidates) {
-    bambuStudioPath = await existingPath(candidate);
-    if (bambuStudioPath) break;
-  }
-  for (const candidate of curaCandidates) {
-    curaPath = await existingPath(candidate);
-    if (curaPath) break;
-  }
-  return { bambuStudioPath, curaPath };
+  const [bambuMatches, curaMatches] = await Promise.all([
+    Promise.all(bambuCandidates.map((candidate) => existingPath(candidate))),
+    Promise.all(curaCandidates.map((candidate) => existingPath(candidate))),
+  ]);
+  return {
+    bambuStudioPath: bambuMatches.find((match): match is string => match !== null) ?? null,
+    curaPath: curaMatches.find((match): match is string => match !== null) ?? null,
+  };
 };
 
 const selectApplication = (config: HelperConfig, kind: SupportedFileKind, hint: SlicerHint) => {

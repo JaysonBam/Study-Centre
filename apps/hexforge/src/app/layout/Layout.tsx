@@ -87,6 +87,29 @@ const getGoogleIdentityDataString = (
   return null;
 };
 
+const profileAvatarCache = new Map<string, Promise<string | null>>();
+
+const loadCachedProfileAvatar = (email: string): Promise<string | null> => {
+  const key = email.trim().toLowerCase();
+  const cached = profileAvatarCache.get(key);
+  if (cached) return cached;
+  const request = Promise.resolve(getProfileAvatarByEmail(email)).then(
+    ({ data, error }) => {
+      if (error) {
+        if (profileAvatarCache.get(key) === request) profileAvatarCache.delete(key);
+        return null;
+      }
+      return typeof data?.profile_url === 'string' && data.profile_url.length > 0 ? data.profile_url : null;
+    },
+    () => {
+      if (profileAvatarCache.get(key) === request) profileAvatarCache.delete(key);
+      return null;
+    },
+  );
+  profileAvatarCache.set(key, request);
+  return request;
+};
+
 export const Layout = () => {
   useGmailInboxRefresh();
   const { syncStatus, clearSyncError, getProject, projectsLoading } = useProjects();
@@ -169,18 +192,23 @@ export const Layout = () => {
 
   useEffect(() => {
     let isMounted = true;
+    let loadSequence = 0;
+    let loadedAvatarEmail: string | null = null;
 
     const loadCurrentUser = async (user: AuthUser) => {
+      const sequence = ++loadSequence;
       if (!user) {
         if (!isMounted) {
           return;
         }
+        loadedAvatarEmail = null;
         setProfileAvatarUrl(null);
         setProfileInitials('U');
         return;
       }
 
       const email = user.email;
+      const normalizedEmail = email?.trim().toLowerCase() ?? null;
       if (!isMounted) {
         return;
       }
@@ -197,20 +225,6 @@ export const Layout = () => {
         getUserMetadataString(metadata, ['avatar_url', 'picture']) ??
         getGoogleIdentityDataString(identities, ['avatar_url', 'picture']);
 
-      let avatarUrl = avatarFromAuthUser;
-      if (email) {
-        const { data: profile } = await getProfileAvatarByEmail(email);
-
-        if (!isMounted) {
-          return;
-        }
-
-        if (profile && typeof profile.profile_url === 'string' && profile.profile_url.length > 0) {
-          avatarUrl = profile.profile_url;
-        }
-      }
-
-      setProfileAvatarUrl(avatarUrl);
       setProfileInitials(
         fullName
           .split(' ')
@@ -219,10 +233,25 @@ export const Layout = () => {
           .map((part) => part[0]?.toUpperCase() ?? '')
           .join('') || 'U',
       );
+      if (loadedAvatarEmail !== normalizedEmail) {
+        loadedAvatarEmail = normalizedEmail;
+        setProfileAvatarUrl(avatarFromAuthUser);
+      }
+
+      if (email) {
+        const profileUrl = await loadCachedProfileAvatar(email);
+        if (!isMounted || sequence !== loadSequence) {
+          return;
+        }
+        setProfileAvatarUrl(profileUrl ?? avatarFromAuthUser);
+      }
     };
 
     const subscription = subscribeToAuthChanges((_event, session) => {
       if (!session) {
+        loadSequence += 1;
+        loadedAvatarEmail = null;
+        profileAvatarCache.clear();
         setProfileAvatarUrl(null);
         setProfileInitials('U');
         setIsProfileMenuOpen(false);

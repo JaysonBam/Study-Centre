@@ -1,53 +1,84 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getPublicProject } from '@/api/projects';
 import type { PublicProjectDto } from '@/api/types';
+import {
+  clearCachedPublicProject,
+  readCachedPublicProject,
+  writeCachedPublicProject,
+} from '../model/publicProjectCache';
 
 export function usePublicProject(projectId: string | undefined) {
-  const [project, setProject] = useState<PublicProjectDto | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [errorType, setErrorType] = useState<'not-found' | 'service' | ''>('');
+  const initialProject = useRef<PublicProjectDto | null | undefined>(undefined);
+  if (initialProject.current === undefined) {
+    initialProject.current = readCachedPublicProject(projectId);
+  }
+  const [project, setProject] = useState<PublicProjectDto | null>(initialProject.current);
+  const [loading, setLoading] = useState(() => Boolean(projectId) && !initialProject.current);
+  const [errorType, setErrorType] = useState<'not-found' | 'service' | ''>(() =>
+    projectId ? '' : 'not-found',
+  );
   const requestSequence = useRef(0);
+  const hydratedProjectId = useRef<string | undefined>(projectId);
 
-  const fetchPublicProject = useCallback(async () => {
-    const requestId = ++requestSequence.current;
-    if (!projectId) {
-      setErrorType('not-found');
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setErrorType('');
-
-    try {
-      const { data, error } = await getPublicProject(projectId);
-      if (requestId !== requestSequence.current) return;
-      if (error) throw error;
-      const payload = Array.isArray(data) ? data[0] : data;
-      if (!payload?.project_code) {
+  const loadPublicProject = useCallback(
+    async (background = false) => {
+      const requestId = ++requestSequence.current;
+      if (!projectId) {
         setProject(null);
         setErrorType('not-found');
+        setLoading(false);
         return;
       }
-      setProject(payload as PublicProjectDto);
-    } catch (error) {
-      if (requestId !== requestSequence.current) return;
-      console.error('Unable to load public project status:', error);
-      setProject(null);
-      setErrorType('service');
-    } finally {
-      if (requestId === requestSequence.current) {
-        setLoading(false);
+
+      if (!background) setLoading(true);
+      setErrorType('');
+
+      try {
+        const { data, error } = await getPublicProject(projectId);
+        if (requestId !== requestSequence.current) return;
+        if (error) throw error;
+        const payload = Array.isArray(data) ? data[0] : data;
+        if (!payload?.project_code) {
+          clearCachedPublicProject(projectId);
+          setProject(null);
+          setErrorType('not-found');
+          return;
+        }
+        const verified = payload as PublicProjectDto;
+        writeCachedPublicProject(projectId, verified);
+        setProject(verified);
+      } catch (error) {
+        if (requestId !== requestSequence.current) return;
+        console.error('Unable to load public project status:', error);
+        setProject(null);
+        setErrorType('service');
+      } finally {
+        if (requestId === requestSequence.current) {
+          setLoading(false);
+        }
       }
-    }
-  }, [projectId]);
+    },
+    [projectId],
+  );
+
+  const fetchPublicProject = useCallback(() => loadPublicProject(false), [loadPublicProject]);
 
   useEffect(() => {
-    void fetchPublicProject();
+    let hasCached = Boolean(initialProject.current);
+    if (hydratedProjectId.current !== projectId) {
+      hydratedProjectId.current = projectId;
+      const cached = readCachedPublicProject(projectId);
+      initialProject.current = cached;
+      hasCached = Boolean(cached);
+      setProject(cached);
+      setLoading(Boolean(projectId) && !cached);
+      setErrorType(projectId ? '' : 'not-found');
+    }
+    void loadPublicProject(hasCached);
     return () => {
       requestSequence.current += 1;
     };
-  }, [fetchPublicProject]);
+  }, [loadPublicProject, projectId]);
 
   return { project, loading, errorType, fetchPublicProject };
 }
