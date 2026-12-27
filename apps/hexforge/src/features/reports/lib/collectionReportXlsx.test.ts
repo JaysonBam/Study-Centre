@@ -105,3 +105,53 @@ test('collection report workbook is a formatted xlsx package', async () => {
   assert.match(stylesXml ?? '', /R #,##0.00/);
   assert.match(stylesXml ?? '', /FF0F172A/);
 });
+
+test('collection report selects the latest printed run across failed and retried runs', () => {
+  const multiRunProject: Project = {
+    ...collectedProject,
+    parts: [
+      {
+        ...collectedProject.parts[0],
+        collectedAt: undefined,
+        printerName: '',
+        printRuns: [
+          {
+            id: 1,
+            part_id: 'part-1',
+            project_id: 'ABCDE',
+            machine_name: 'Old Printer',
+            started_by: 'First Staff',
+            started_at: '2026-05-14T08:00:00.000Z',
+            finished_at: '2026-05-14T10:00:00.000Z',
+            outcome: 'PRINTED',
+          },
+          {
+            id: 2,
+            part_id: 'part-1',
+            project_id: 'ABCDE',
+            machine_name: 'Failed Printer',
+            started_by: 'Failed Staff',
+            started_at: '2026-05-16T08:00:00.000Z',
+            outcome: 'FAILED',
+          },
+          {
+            id: 3,
+            part_id: 'part-1',
+            project_id: 'ABCDE',
+            machine_name: 'Latest Printer',
+            started_by: 'Latest Staff',
+            started_at: '2026-05-15T09:00:00.000Z',
+            finished_at: '2026-05-15T11:30:00.000Z',
+            outcome: 'PRINTED',
+          },
+        ],
+      },
+    ],
+  };
+
+  const rows = getCollectionReportRows([multiRunProject], '2026-05');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]['Who started (printed) the project?'], 'Latest Staff');
+  assert.equal(rows[0]['Printer:'], 'Latest Printer');
+  assert.equal((rows[0]['Timestamp:'] as Date).toISOString(), '2026-05-15T11:30:00.000Z');
+});

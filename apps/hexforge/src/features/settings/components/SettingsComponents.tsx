@@ -1,7 +1,13 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Paperclip, Plus, Save, Trash2 } from 'lucide-react';
-import { RichEmailEditor, TokenSubjectEditor } from './RichEmailEditor';
 import { Button } from '@/shared/ui/Button';
+
+const RichEmailEditor = lazy(() =>
+  import('./RichEmailEditor').then((module) => ({ default: module.RichEmailEditor })),
+);
+const TokenSubjectEditor = lazy(() =>
+  import('./RichEmailEditor').then((module) => ({ default: module.TokenSubjectEditor })),
+);
 import {
   emailTemplateKeys,
   emailTemplateLabels,
@@ -346,9 +352,35 @@ export const EmailMessagesEditor = ({
 }) => {
   const isSignature = selection === 'signature';
   const selectedTemplate = isSignature ? null : emailTemplates[selection];
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [editorReady, setEditorReady] = useState(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (editorReady) return;
+    const node = containerRef.current;
+    if (!node) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setEditorReady(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '250px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [editorReady]);
+
+  const editorFallback = (
+    <div className="forge-panel-muted flex min-h-[18rem] items-center justify-center px-4 py-8 text-sm font-semibold text-slate-600 dark:text-slate-400">
+      Loading email editor…
+    </div>
+  );
 
   return (
-    <div className="space-y-4">
+    <div ref={containerRef} className="space-y-4">
       <div className="grid gap-3 lg:grid-cols-[minmax(14rem,22rem)_minmax(0,1fr)] lg:items-end">
         <label className="block">
           <span className="mb-1 block text-xs font-black uppercase tracking-[0.12em] text-slate-600 dark:text-slate-400">
@@ -356,7 +388,10 @@ export const EmailMessagesEditor = ({
           </span>
           <select
             value={selection}
-            onChange={(event) => onSelectionChange(event.target.value as EmailEditorSelection)}
+            onChange={(event) => {
+              setEditorReady(true);
+              onSelectionChange(event.target.value as EmailEditorSelection);
+            }}
             className="forge-command-input h-10 w-full px-3 text-sm font-bold"
           >
             {emailTemplateKeys.map((key) => (
@@ -373,9 +408,10 @@ export const EmailMessagesEditor = ({
             <>
               <button
                 type="button"
-                onClick={() =>
-                  updateEmailTemplate(selectedTemplate.key, { attachQuote: !selectedTemplate.attachQuote })
-                }
+                onClick={() => {
+                  setEditorReady(true);
+                  updateEmailTemplate(selectedTemplate.key, { attachQuote: !selectedTemplate.attachQuote });
+                }}
                 className={`inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-black transition ${
                   selectedTemplate.attachQuote
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-100 dark:bg-emerald-950/55 text-emerald-900 dark:text-emerald-200 shadow-sm'
@@ -389,9 +425,10 @@ export const EmailMessagesEditor = ({
                 <input
                   type="checkbox"
                   checked={selectedTemplate.includeSignature}
-                  onChange={(event) =>
-                    updateEmailTemplate(selectedTemplate.key, { includeSignature: event.target.checked })
-                  }
+                  onChange={(event) => {
+                    setEditorReady(true);
+                    updateEmailTemplate(selectedTemplate.key, { includeSignature: event.target.checked });
+                  }}
                   className="rounded text-slate-950 dark:text-slate-100"
                 />
                 Include signature
@@ -426,36 +463,49 @@ export const EmailMessagesEditor = ({
         </div>
       )}
 
-      {selectedTemplate ? (
-        <div className="space-y-4">
-          <div className="forge-panel-muted p-3">
-            <label className="block">
-              <span className="mb-1 block text-sm font-bold text-slate-800 dark:text-slate-200">Subject</span>
-              <TokenSubjectEditor
-                value={selectedTemplate.subject}
-                onChange={(subject) => updateEmailTemplate(selectedTemplate.key, { subject })}
-              />
-            </label>
-          </div>
-
-          <RichEmailEditor
-            value={selectedTemplate.htmlBody}
-            onChange={(htmlBody) => updateEmailTemplate(selectedTemplate.key, { htmlBody })}
-            allowTokens
-          />
+      {!editorReady ? (
+        <div
+          className="forge-panel-muted flex min-h-[22rem] cursor-pointer items-center justify-center px-4 py-8 text-sm font-semibold text-slate-600 dark:text-slate-400"
+          onClick={() => setEditorReady(true)}
+        >
+          Rich email editor loads automatically when scrolled into view.
         </div>
       ) : (
-        <div className="space-y-3">
-          <div className="rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 px-4 py-3 text-sm font-semibold text-sky-950 dark:text-sky-200">
-            This signature is appended to templates where "Include signature" is enabled. Images uploaded here
-            are saved to the public-read email assets bucket so Gmail recipients can see them.
-          </div>
-          <RichEmailEditor
-            value={emailSignature.html}
-            onChange={(html) => updateEmailSignature({ html })}
-            allowImages
-          />
-        </div>
+        <Suspense fallback={editorFallback}>
+          {selectedTemplate ? (
+            <div className="space-y-4">
+              <div className="forge-panel-muted p-3">
+                <label className="block">
+                  <span className="mb-1 block text-sm font-bold text-slate-800 dark:text-slate-200">
+                    Subject
+                  </span>
+                  <TokenSubjectEditor
+                    value={selectedTemplate.subject}
+                    onChange={(subject) => updateEmailTemplate(selectedTemplate.key, { subject })}
+                  />
+                </label>
+              </div>
+
+              <RichEmailEditor
+                value={selectedTemplate.htmlBody}
+                onChange={(htmlBody) => updateEmailTemplate(selectedTemplate.key, { htmlBody })}
+                allowTokens
+              />
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/40 px-4 py-3 text-sm font-semibold text-sky-950 dark:text-sky-200">
+                This signature is appended to templates where "Include signature" is enabled. Images uploaded
+                here are saved to the public-read email assets bucket so Gmail recipients can see them.
+              </div>
+              <RichEmailEditor
+                value={emailSignature.html}
+                onChange={(html) => updateEmailSignature({ html })}
+                allowImages
+              />
+            </div>
+          )}
+        </Suspense>
       )}
     </div>
   );

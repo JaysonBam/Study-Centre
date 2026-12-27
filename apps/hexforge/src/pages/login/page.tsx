@@ -29,7 +29,7 @@ export default function LoginPage() {
   return (
     <main
       className="fixed inset-0 flex items-stretch justify-center overflow-x-hidden overflow-y-auto bg-cover bg-center bg-no-repeat text-slate-50"
-      style={{ backgroundImage: 'url("/images/login_bg.png")' }}
+      style={{ backgroundImage: 'url("/images/login_bg.webp")' }}
     >
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-slate-950/50" />
       <div

@@ -114,3 +114,46 @@ test('a sent introduction followed by a student reply uses the first incoming da
   ]);
   assert.equal(suggestedGmailProject(thread, [project()])?.priorityNumber, 123);
 });
+
+test('reuses day buckets across threads on the same project list and honors linked mutations', () => {
+  const first = project({ id: 'p-1', studentNumber: '11111111', email: 'u11111111@example.com' });
+  const second = project({
+    id: 'p-2',
+    studentNumber: '22222222',
+    email: 'u22222222@example.com',
+    createdAt: '2026-10-15T08:00:00Z',
+  });
+  const candidates = [first, second];
+  const thread1 = item([message({ senderEmail: 'u11111111@example.com' })]);
+  const thread2 = item([
+    message({
+      id: 'incoming-2',
+      senderEmail: 'u22222222@example.com',
+      messageDate: '2026-10-15T12:00:00Z',
+    }),
+  ]);
+
+  assert.equal(suggestedGmailProject(thread1, candidates), first);
+  assert.equal(suggestedGmailProject(thread2, candidates), second);
+
+  // In-place linking on an already-indexed array must immediately stop suggesting that project.
+  first.gmailThreadId = 'linked-now';
+  assert.equal(suggestedGmailProject(thread1, candidates), null);
+
+  // Appending to an already-indexed array rebuilds the index cleanly.
+  const third = project({
+    id: 'p-3',
+    studentNumber: '33333333',
+    email: 'u33333333@example.com',
+    createdAt: '2026-10-20T08:00:00Z',
+  });
+  candidates.push(third);
+  const thread3 = item([
+    message({
+      id: 'incoming-3',
+      senderEmail: 'u33333333@example.com',
+      messageDate: '2026-10-20T09:00:00Z',
+    }),
+  ]);
+  assert.equal(suggestedGmailProject(thread3, candidates), third);
+});

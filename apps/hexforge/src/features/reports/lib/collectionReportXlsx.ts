@@ -79,37 +79,32 @@ const parseDate = (value?: string | null) => {
   return Number.isNaN(date.getTime()) ? null : date;
 };
 
-const latestPrintedRun = (part: Part): PrintRun | undefined =>
-  [...(part.printRuns ?? [])]
-    .filter((run) => run.outcome === 'PRINTED' || Boolean(run.finished_at))
-    .sort((a, b) =>
-      (b.finished_at || b.started_at || '').localeCompare(a.finished_at || a.started_at || ''),
-    )[0];
+const latestPrintedRun = (part: Part): PrintRun | undefined => {
+  const runs = part.printRuns;
+  if (!runs || runs.length === 0) return undefined;
+  let latest: PrintRun | undefined;
+  let latestKey = '';
+  for (const run of runs) {
+    if (run.outcome !== 'PRINTED' && !run.finished_at) continue;
+    const key = run.finished_at || run.started_at || '';
+    if (!latest || key.localeCompare(latestKey) > 0) {
+      latest = run;
+      latestKey = key;
+    }
+  }
+  return latest;
+};
 
 export const getPartCollectionTimestamp = (project: Project, part: Part) =>
   parseDate(part.collectedAt) ??
   parseDate(latestPrintedRun(part)?.finished_at) ??
   parseDate(project.createdAt);
 
-const isInMonth = (date: Date, monthValue: string) => {
-  const [year, month] = monthValue.split('-').map(Number);
-  return date.getFullYear() === year && date.getMonth() === month - 1;
-};
-
 const numberOrNull = (value?: number) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 
 const billableGrams = (roundedGrams?: number, measuredGrams?: number) =>
   numberOrNull(roundedGrams) ??
   (numberOrNull(measuredGrams) === null ? null : Math.round(numberOrNull(measuredGrams) as number));
-
-const latestRunStartedAt = (part: Part) =>
-  parseDate(latestPrintedRun(part)?.started_at ?? part.printRuns?.[0]?.started_at);
-
-const latestRunStartedBy = (part: Part) =>
-  latestPrintedRun(part)?.started_by || part.printRuns?.[0]?.started_by || part.startedBy || '';
-
-const latestRunPrinter = (part: Part) =>
-  part.printerName || latestPrintedRun(part)?.machine_name || part.printRuns?.[0]?.machine_name || '';
 
 const filamentSource = (source: unknown, legacyOwnFilament?: boolean) =>
   filamentSourceLabel(getPartFilamentSource(source, legacyOwnFilament));
@@ -119,54 +114,68 @@ const receiptRequiredLabel = (project: Project) => {
   return project.needsPayment ? 'Yes' : 'No';
 };
 
-export const getCollectionReportRows = (projects: Project[], monthValue: string): CollectionReportRow[] =>
-  projects.flatMap((project) =>
-    project.parts
-      .filter((part) => part.printStatus === 'COLLECTED')
-      .map((part) => ({ project, part, collectedAt: getPartCollectionTimestamp(project, part) }))
-      .filter(
-        (entry): entry is { project: Project; part: Part; collectedAt: Date } =>
-          Boolean(entry.collectedAt) && isInMonth(entry.collectedAt as Date, monthValue),
-      )
-      .map(({ project, part, collectedAt }) => {
-        const primaryMaterialCost = numberOrNull(part.primaryMaterialCost) ?? 0;
-        const secondaryMaterialCost = numberOrNull(part.secondaryMaterialCost) ?? 0;
-        const primaryServiceCost = numberOrNull(part.primaryServiceCost) ?? 0;
-        const secondaryServiceCost = numberOrNull(part.secondaryServiceCost) ?? 0;
+export const getCollectionReportRows = (projects: Project[], monthValue: string): CollectionReportRow[] => {
+  const [targetYear, targetMonth] = monthValue.split('-').map(Number);
+  const rows: CollectionReportRow[] = [];
 
-        return {
-          'Timestamp:': collectedAt,
-          'Who started (printed) the project?': latestRunStartedBy(part),
-          'Print started on:': latestRunStartedAt(part),
-          'Student Number:': project.studentNumber || '',
-          'Student Name & Surname:': project.studentName || '',
-          'Module Code [eg: XXX 123]:': project.course || '',
-          'Lecturer/Supervisor:': project.lecturer || '',
-          'Project Name:': part.partName || project.printLabel || project.id,
-          'Printer:': latestRunPrinter(part),
-          'Primary Material:': part.primaryMaterial || '',
-          'Primary Material Brand:': part.primaryBrand || '',
-          'Primary Grams (g):': billableGrams(part.primaryEstimatedWeight, part.primaryWeight),
-          'Primary filament Length (m):': numberOrNull(part.primaryLength),
-          'Primary filament used was:': filamentSource(part.primaryFilamentSource, part.primaryOwnFilament),
-          'Secondary Material:': part.secondaryMaterial || '',
-          'Secondary Brand:': part.secondaryBrand || '',
-          'Secondary Grams (g):': part.secondaryMaterial
-            ? billableGrams(part.secondaryEstimatedWeight, part.secondaryWeight)
-            : null,
-          'Secondary filament used was:': part.secondaryMaterial
-            ? filamentSource(part.secondaryFilamentSource, part.secondaryOwnFilament)
-            : '',
-          'Secondary filament Length (m):': numberOrNull(part.secondaryLength),
-          'Time to Print:': part.printingTime || '',
-          'Total Material Cost (R):': primaryMaterialCost + secondaryMaterialCost,
-          'Total Service Cost (R):': primaryServiceCost + secondaryServiceCost,
-          'Receipt Required?:': receiptRequiredLabel(project),
-          'Receipt Number:': project.receiptNumber?.trim() || '0',
-          'Staff member assisted in Collection:': part.collectedBy || '',
-        };
-      }),
-  );
+  for (const project of projects) {
+    const projectReceiptRequired = receiptRequiredLabel(project);
+    const projectReceiptNumber = project.receiptNumber?.trim() || '0';
+    for (const part of project.parts) {
+      if (part.printStatus !== 'COLLECTED') continue;
+      const printedRun = latestPrintedRun(part);
+      const collectedAt =
+        parseDate(part.collectedAt) ?? parseDate(printedRun?.finished_at) ?? parseDate(project.createdAt);
+      if (
+        !collectedAt ||
+        collectedAt.getFullYear() !== targetYear ||
+        collectedAt.getMonth() !== targetMonth - 1
+      )
+        continue;
+
+      const primaryMaterialCost = numberOrNull(part.primaryMaterialCost) ?? 0;
+      const secondaryMaterialCost = numberOrNull(part.secondaryMaterialCost) ?? 0;
+      const primaryServiceCost = numberOrNull(part.primaryServiceCost) ?? 0;
+      const secondaryServiceCost = numberOrNull(part.secondaryServiceCost) ?? 0;
+      const fallbackRun = part.printRuns?.[0];
+
+      rows.push({
+        'Timestamp:': collectedAt,
+        'Who started (printed) the project?':
+          printedRun?.started_by || fallbackRun?.started_by || part.startedBy || '',
+        'Print started on:': parseDate(printedRun?.started_at ?? fallbackRun?.started_at),
+        'Student Number:': project.studentNumber || '',
+        'Student Name & Surname:': project.studentName || '',
+        'Module Code [eg: XXX 123]:': project.course || '',
+        'Lecturer/Supervisor:': project.lecturer || '',
+        'Project Name:': part.partName || project.printLabel || project.id,
+        'Printer:': part.printerName || printedRun?.machine_name || fallbackRun?.machine_name || '',
+        'Primary Material:': part.primaryMaterial || '',
+        'Primary Material Brand:': part.primaryBrand || '',
+        'Primary Grams (g):': billableGrams(part.primaryEstimatedWeight, part.primaryWeight),
+        'Primary filament Length (m):': numberOrNull(part.primaryLength),
+        'Primary filament used was:': filamentSource(part.primaryFilamentSource, part.primaryOwnFilament),
+        'Secondary Material:': part.secondaryMaterial || '',
+        'Secondary Brand:': part.secondaryBrand || '',
+        'Secondary Grams (g):': part.secondaryMaterial
+          ? billableGrams(part.secondaryEstimatedWeight, part.secondaryWeight)
+          : null,
+        'Secondary filament used was:': part.secondaryMaterial
+          ? filamentSource(part.secondaryFilamentSource, part.secondaryOwnFilament)
+          : '',
+        'Secondary filament Length (m):': numberOrNull(part.secondaryLength),
+        'Time to Print:': part.printingTime || '',
+        'Total Material Cost (R):': primaryMaterialCost + secondaryMaterialCost,
+        'Total Service Cost (R):': primaryServiceCost + secondaryServiceCost,
+        'Receipt Required?:': projectReceiptRequired,
+        'Receipt Number:': projectReceiptNumber,
+        'Staff member assisted in Collection:': part.collectedBy || '',
+      });
+    }
+  }
+
+  return rows;
+};
 
 const cellXml = (value: CollectionReportValue, rowIndex: number, columnIndex: number, isHeader = false) => {
   const ref = `${columnName(columnIndex)}${rowIndex}`;

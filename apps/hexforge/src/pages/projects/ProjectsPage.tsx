@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/shared/ui/Button';
 import { Card } from '@/shared/ui/Card';
 import { StateBadge } from '@/features/workflow/components/StateBadge';
 import { useProjects } from '@/features/projects/context/ProjectContext';
 import { projectStateMeta } from '@/features/workflow/model/operations';
-import type { ProjectState } from '@/api/projectTypes';
+import type { Project, ProjectState } from '@/api/projectTypes';
 import {
   downloadCollectionReportXlsx,
   getCollectionReportRows,
@@ -21,6 +21,11 @@ import {
   Search,
   X,
 } from 'lucide-react';
+
+const VIRTUALIZE_THRESHOLD = 60;
+const OVERSCAN_ROWS = 8;
+const DEFAULT_ROW_PITCH = 74;
+const ROW_GAP_PX = 10;
 
 const stateOptions: { label: string; value: ProjectState }[] = [
   ...Object.entries(projectStateMeta).map(([value, meta]) => ({
@@ -40,6 +45,23 @@ const formatMonthLabel = (monthValue: string) => {
   });
 };
 
+const computeCollectionMonthOptions = (projects: Project[]) => {
+  const monthSet = new Set<string>();
+
+  for (const project of projects) {
+    for (const part of project.parts) {
+      if (part.printStatus !== 'COLLECTED') continue;
+      const timestamp = getPartCollectionTimestamp(project, part);
+      if (timestamp) {
+        monthSet.add(formatMonthValue(timestamp));
+      }
+    }
+  }
+
+  const months = [...monthSet].sort((a, b) => b.localeCompare(a));
+  return months.length > 0 ? months : [formatMonthValue(new Date())];
+};
+
 export const ProjectsPage = () => {
   const navigate = useNavigate();
   const { projects, projectsLoading, projectsLoadError } = useProjects();
@@ -54,6 +76,12 @@ export const ProjectsPage = () => {
   const [reportExporting, setReportExporting] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const stateFilterRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [measuredHeights, setMeasuredHeights] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [viewportWindow, setViewportWindow] = useState(() => ({
+    startOffset: 0,
+    height: typeof window === 'undefined' ? 900 : window.innerHeight,
+  }));
 
   useEffect(() => {
     if (!stateFilterOpen) return;
@@ -75,61 +103,225 @@ export const ProjectsPage = () => {
     };
   }, [stateFilterOpen]);
 
-  const yearOptions = useMemo(() => {
-    const projectYears = projects
-      .map((project) => new Date(project.createdAt).getFullYear())
-      .filter((year) => Number.isFinite(year));
+  const indexedProjects = useMemo(
+    () =>
+      [...projects]
+        .sort((a, b) => b.priorityNumber - a.priorityNumber || b.createdAt.localeCompare(a.createdAt))
+        .map((project) => ({
+          project,
+          year: new Date(project.createdAt).getFullYear(),
+          searchFields: [
+            project.id,
+            project.studentName,
+            project.studentNumber,
+            project.course,
+            project.lecturer,
+            project.printLabel,
+          ]
+            .filter((value): value is string => Boolean(value))
+            .map((value) => value.toLowerCase()),
+        })),
+    [projects],
+  );
 
+  const yearOptions = useMemo(() => {
     const currentYear = new Date().getFullYear();
-    const minYear = projectYears.length > 0 ? Math.min(...projectYears, currentYear) : currentYear;
-    const maxYear = projectYears.length > 0 ? Math.max(...projectYears, currentYear) : currentYear;
+    let minYear = currentYear;
+    let maxYear = currentYear;
+
+    for (const entry of indexedProjects) {
+      if (!Number.isFinite(entry.year)) continue;
+      if (entry.year < minYear) minYear = entry.year;
+      if (entry.year > maxYear) maxYear = entry.year;
+    }
 
     return Array.from({ length: maxYear - minYear + 1 }, (_, index) => maxYear - index);
-  }, [projects]);
+  }, [indexedProjects]);
 
-  const collectionMonthOptions = useMemo(() => {
-    const monthSet = new Set<string>();
-
-    projects.forEach((project) => {
-      project.parts
-        .filter((part) => part.printStatus === 'COLLECTED')
-        .forEach((part) => {
-          const timestamp = getPartCollectionTimestamp(project, part);
-          if (timestamp) {
-            monthSet.add(formatMonthValue(timestamp));
-          }
-        });
-    });
-
-    const months = [...monthSet].sort((a, b) => b.localeCompare(a));
-    return months.length > 0 ? months : [formatMonthValue(new Date())];
-  }, [projects]);
+  const collectionMonthOptions = useMemo(
+    () => (reportModalOpen ? computeCollectionMonthOptions(projects) : []),
+    [projects, reportModalOpen],
+  );
 
   const reportRows = useMemo(
-    () => getCollectionReportRows(projects, selectedReportMonth),
-    [projects, selectedReportMonth],
+    () => (reportModalOpen ? getCollectionReportRows(projects, selectedReportMonth) : []),
+    [projects, reportModalOpen, selectedReportMonth],
   );
 
   const visibleProjects = useMemo(() => {
     const normalizedSearch = search.trim().toLowerCase();
+    const result: Project[] = [];
 
-    return [...projects]
-      .filter((project) => {
-        if (new Date(project.createdAt).getFullYear() !== selectedYear) return false;
-        if (!selectedStates.has(project.state)) return false;
-        if (!normalizedSearch) return true;
+    for (const entry of indexedProjects) {
+      if (entry.year !== selectedYear) continue;
+      if (!selectedStates.has(entry.project.state)) continue;
+      if (normalizedSearch && !entry.searchFields.some((value) => value.includes(normalizedSearch))) continue;
+      result.push(entry.project);
+    }
 
-        return [
-          project.id,
-          project.studentName,
-          project.studentNumber,
-          project.course,
-          project.lecturer,
-          project.printLabel,
-        ].some((value) => value?.toLowerCase().includes(normalizedSearch));
-      })
-      .sort((a, b) => b.priorityNumber - a.priorityNumber || b.createdAt.localeCompare(a.createdAt));
-  }, [projects, search, selectedStates, selectedYear]);
+    return result;
+  }, [indexedProjects, search, selectedStates, selectedYear]);
+
+  const isListVirtualized =
+    !projectsLoading && !projectsLoadError && visibleProjects.length > VIRTUALIZE_THRESHOLD;
+
+  useEffect(() => {
+    const scrollParent = listRef.current?.closest('main');
+    if (scrollParent && scrollParent.scrollTop > 0) {
+      scrollParent.scrollTop = 0;
+    }
+    setViewportWindow((current) => (current.startOffset === 0 ? current : { ...current, startOffset: 0 }));
+  }, [search, selectedStates, selectedYear]);
+
+  useEffect(() => {
+    if (!isListVirtualized) return;
+    const listElement = listRef.current;
+    if (!listElement) return;
+    const scrollParent = listElement.closest('main');
+    let lastWidth = Math.round(listElement.getBoundingClientRect().width);
+    let frameId = 0;
+
+    const measureWindow = () => {
+      frameId = 0;
+      const listRect = listElement.getBoundingClientRect();
+      const startOffset = scrollParent
+        ? Math.max(0, scrollParent.getBoundingClientRect().top - listRect.top)
+        : Math.max(0, -listRect.top);
+      const height = scrollParent ? scrollParent.clientHeight || window.innerHeight : window.innerHeight;
+      setViewportWindow((current) =>
+        Math.abs(current.startOffset - startOffset) >= DEFAULT_ROW_PITCH / 2 || current.height !== height
+          ? { startOffset, height }
+          : current,
+      );
+    };
+
+    const scheduleMeasure = () => {
+      if (!frameId) frameId = window.requestAnimationFrame(measureWindow);
+    };
+
+    measureWindow();
+
+    const scrollTarget: EventTarget = scrollParent ?? window;
+    scrollTarget.addEventListener('scroll', scheduleMeasure, { passive: true });
+    window.addEventListener('resize', scheduleMeasure);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            const nextWidth = Math.round(listElement.getBoundingClientRect().width);
+            if (nextWidth > 0 && nextWidth !== lastWidth) {
+              lastWidth = nextWidth;
+              setMeasuredHeights((current) => (current.size === 0 ? current : new Map()));
+            }
+            scheduleMeasure();
+          })
+        : null;
+    if (resizeObserver) {
+      resizeObserver.observe(listElement);
+      if (scrollParent) resizeObserver.observe(scrollParent);
+    }
+
+    return () => {
+      if (frameId) window.cancelAnimationFrame(frameId);
+      scrollTarget.removeEventListener('scroll', scheduleMeasure);
+      window.removeEventListener('resize', scheduleMeasure);
+      resizeObserver?.disconnect();
+    };
+  }, [isListVirtualized]);
+
+  const { renderedProjects, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
+    if (!isListVirtualized) {
+      return { renderedProjects: visibleProjects, topSpacerHeight: 0, bottomSpacerHeight: 0 };
+    }
+
+    const overscanPx = OVERSCAN_ROWS * DEFAULT_ROW_PITCH;
+    const windowStart = Math.max(0, viewportWindow.startOffset - overscanPx);
+    const windowEnd = viewportWindow.startOffset + viewportWindow.height + overscanPx;
+    let offset = 0;
+    let startIndex = 0;
+    let foundStart = false;
+    let topSpacer = 0;
+    let endIndex = visibleProjects.length;
+    let bottomSpacer = 0;
+
+    for (let index = 0; index < visibleProjects.length; index += 1) {
+      const pitch = measuredHeights.get(visibleProjects[index].id) ?? DEFAULT_ROW_PITCH;
+      const nextOffset = offset + pitch;
+      if (!foundStart && nextOffset > windowStart) {
+        startIndex = index;
+        topSpacer = offset;
+        foundStart = true;
+      }
+      if (foundStart && offset >= windowEnd) {
+        endIndex = index;
+        for (let tail = index; tail < visibleProjects.length; tail += 1) {
+          bottomSpacer += measuredHeights.get(visibleProjects[tail].id) ?? DEFAULT_ROW_PITCH;
+        }
+        break;
+      }
+      offset = nextOffset;
+    }
+
+    if (!foundStart && visibleProjects.length > 0) {
+      startIndex = visibleProjects.length - 1;
+      const lastPitch = measuredHeights.get(visibleProjects[startIndex].id) ?? DEFAULT_ROW_PITCH;
+      topSpacer = Math.max(0, offset - lastPitch);
+      endIndex = visibleProjects.length;
+    }
+
+    return {
+      renderedProjects: visibleProjects.slice(startIndex, endIndex),
+      topSpacerHeight: topSpacer,
+      bottomSpacerHeight: bottomSpacer,
+    };
+  }, [
+    isListVirtualized,
+    measuredHeights,
+    viewportWindow.height,
+    viewportWindow.startOffset,
+    visibleProjects,
+  ]);
+
+  useLayoutEffect(() => {
+    if (!isListVirtualized) return;
+    const listElement = listRef.current;
+    if (!listElement) return;
+    const scrollParent = listElement.closest('main');
+    const topEdge = scrollParent ? scrollParent.getBoundingClientRect().top : 0;
+    let nextHeights: Map<string, number> | null = null;
+    let scrollAdjustment = 0;
+
+    for (const child of Array.from(listElement.children)) {
+      const element = child as HTMLElement;
+      const id = element.dataset.projectId;
+      if (!id) continue;
+      const rect = element.getBoundingClientRect();
+      const measured = Math.round(rect.height) + ROW_GAP_PX;
+      if (measured < 40) continue;
+      const previous = measuredHeights.get(id);
+      if (previous !== measured) {
+        if (!nextHeights) nextHeights = new Map(measuredHeights);
+        nextHeights.set(id, measured);
+        if (rect.bottom <= topEdge) {
+          scrollAdjustment += measured - (previous ?? DEFAULT_ROW_PITCH);
+        }
+      }
+    }
+
+    if (scrollAdjustment !== 0 && (scrollAdjustment > 0 || bottomSpacerHeight > 0)) {
+      if (scrollParent) scrollParent.scrollTop += scrollAdjustment;
+      else window.scrollBy(0, scrollAdjustment);
+    }
+    if (nextHeights) {
+      setMeasuredHeights(nextHeights);
+    }
+  }, [bottomSpacerHeight, isListVirtualized, measuredHeights, renderedProjects]);
+
+  const handleOpenProject = useCallback(
+    (projectId: string) => {
+      navigate(`/project/${projectId}`);
+    },
+    [navigate],
+  );
 
   const toggleState = (state: ProjectState) => {
     setSelectedStates((currentStates) => {
@@ -149,9 +341,8 @@ export const ProjectsPage = () => {
     : `${selectedStates.size} of ${stateOptions.length} states`;
 
   const openReportModal = () => {
-    setSelectedReportMonth((currentMonth) =>
-      collectionMonthOptions.includes(currentMonth) ? currentMonth : collectionMonthOptions[0],
-    );
+    const months = computeCollectionMonthOptions(projects);
+    setSelectedReportMonth((currentMonth) => (months.includes(currentMonth) ? currentMonth : months[0]));
     setReportError(null);
     setReportModalOpen(true);
   };
@@ -303,13 +494,19 @@ export const ProjectsPage = () => {
             No projects match the current year, search, and selected states.
           </div>
         ) : (
-          visibleProjects.map((project) => (
-            <ProjectListRow
-              key={project.id}
-              project={project}
-              onOpen={() => navigate(`/project/${project.id}`)}
-            />
-          ))
+          <div
+            ref={listRef}
+            className="flex flex-col gap-2.5"
+            style={
+              isListVirtualized
+                ? { paddingTop: `${topSpacerHeight}px`, paddingBottom: `${bottomSpacerHeight}px` }
+                : undefined
+            }
+          >
+            {renderedProjects.map((project) => (
+              <ProjectListRow key={project.id} project={project} onOpen={handleOpenProject} />
+            ))}
+          </div>
         )}
       </section>
 
@@ -428,68 +625,71 @@ const ProjectsListSkeleton = () => (
   </>
 );
 
-const ProjectListRow = ({
-  project,
-  onOpen,
-}: {
-  project: ReturnType<typeof useProjects>['projects'][number];
-  onOpen: () => void;
-}) => (
-  <Card
-    className="group cursor-pointer px-4 py-3 transition hover:border-[color:var(--forge-gold-border)] hover:shadow-md"
-    onClick={onOpen}
-  >
-    <div className="flex items-center gap-3">
-      <div className="forge-stamp min-w-[56px] px-2 py-1 text-center text-xs font-black">
-        #{project.priorityNumber}
-      </div>
+const ProjectListRow = memo(
+  ({
+    project,
+    onOpen,
+  }: {
+    project: ReturnType<typeof useProjects>['projects'][number];
+    onOpen: (projectId: string) => void;
+  }) => (
+    <Card
+      data-project-id={project.id}
+      className="group cursor-pointer px-4 py-3 transition hover:border-[color:var(--forge-gold-border)] hover:shadow-md"
+      onClick={() => onOpen(project.id)}
+    >
+      <div className="flex items-center gap-3">
+        <div className="forge-stamp min-w-[56px] px-2 py-1 text-center text-xs font-black">
+          #{project.priorityNumber}
+        </div>
 
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h3 className="truncate text-sm font-black text-slate-950 dark:text-slate-100">
-            {project.studentName || 'Unnamed Project'}
-          </h3>
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {project.studentNumber || 'No student number'}
-          </span>
-          {project.course && (
-            <span className="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {project.course}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h3 className="truncate text-sm font-black text-slate-950 dark:text-slate-100">
+              {project.studentName || 'Unnamed Project'}
+            </h3>
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              {project.studentNumber || 'No student number'}
             </span>
-          )}
-          {project.lecturer && (
-            <span className="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {project.lecturer}
+            {project.course && (
+              <span className="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {project.course}
+              </span>
+            )}
+            {project.lecturer && (
+              <span className="truncate text-xs font-semibold text-slate-500 dark:text-slate-400">
+                {project.lecturer}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="hidden min-w-0 items-center gap-2 md:flex">
+          <StateBadge state={project.state} />
+          {project.printLabel?.trim() && (
+            <span className="forge-badge forge-badge-green px-2.5 py-1 text-[11px]">
+              {project.printLabel.trim()}
             </span>
           )}
         </div>
+
+        <div className="flex items-center gap-2 md:hidden">
+          <StateBadge state={project.state} />
+        </div>
+
+        <ArrowRight
+          size={17}
+          className="shrink-0 text-slate-400 dark:text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-slate-800"
+        />
       </div>
 
-      <div className="hidden min-w-0 items-center gap-2 md:flex">
-        <StateBadge state={project.state} />
-        {project.printLabel?.trim() && (
+      {project.printLabel?.trim() && (
+        <div className="mt-2 md:hidden">
           <span className="forge-badge forge-badge-green px-2.5 py-1 text-[11px]">
             {project.printLabel.trim()}
           </span>
-        )}
-      </div>
-
-      <div className="flex items-center gap-2 md:hidden">
-        <StateBadge state={project.state} />
-      </div>
-
-      <ArrowRight
-        size={17}
-        className="shrink-0 text-slate-400 dark:text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-slate-800"
-      />
-    </div>
-
-    {project.printLabel?.trim() && (
-      <div className="mt-2 md:hidden">
-        <span className="forge-badge forge-badge-green px-2.5 py-1 text-[11px]">
-          {project.printLabel.trim()}
-        </span>
-      </div>
-    )}
-  </Card>
+        </div>
+      )}
+    </Card>
+  ),
 );

@@ -30,9 +30,11 @@ export async function readSnapshot<T>(key: string): Promise<T | undefined> {
 }
 
 export async function writeSnapshot<T>(key: string, value: T): Promise<void> {
-  memory.set(key, value);
   const db = await openDatabase();
-  if (!db) return;
+  if (!db) {
+    memory.set(key, value);
+    return;
+  }
   await new Promise<void>((resolve) => {
     try {
       const transaction = db.transaction('reads', 'readwrite');
@@ -63,17 +65,20 @@ export async function clearReadSnapshots(): Promise<void> {
 export async function removeReadSnapshots(prefixes: string[]): Promise<void> {
   const matches = (key: unknown) =>
     typeof key === 'string' && prefixes.some((prefix) => key.startsWith(prefix));
-  for (const key of memory.keys()) if (matches(key)) memory.delete(key);
   const db = await openDatabase();
-  if (!db) return;
+  if (!db) {
+    for (const key of memory.keys()) if (matches(key)) memory.delete(key);
+    return;
+  }
   await new Promise<void>((resolve) => {
     try {
       const transaction = db.transaction('reads', 'readwrite');
-      const request = transaction.objectStore('reads').openCursor();
+      const store = transaction.objectStore('reads');
+      const request = store.openKeyCursor();
       request.onsuccess = () => {
         const cursor = request.result;
         if (!cursor) return;
-        if (matches(cursor.key)) cursor.delete();
+        if (matches(cursor.key)) store.delete(cursor.key);
         cursor.continue();
       };
       transaction.oncomplete = transaction.onerror = transaction.onabort = () => resolve();

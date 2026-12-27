@@ -378,33 +378,45 @@ export const createQuotePdfBytes = async ({
   return pdfDoc.save();
 };
 
-export const loadQuoteLogoImage = async (src = '/images/logo.png'): Promise<QuotePdfImage | undefined> => {
-  if (typeof Image === 'undefined' || typeof document === 'undefined') return undefined;
+const logoImageCache = new Map<string, Promise<QuotePdfImage | undefined>>();
 
-  try {
-    const image = new Image();
-    image.decoding = 'async';
-    image.src = src;
-    await image.decode();
+export const loadQuoteLogoImage = (src = '/images/logo.png'): Promise<QuotePdfImage | undefined> => {
+  if (typeof Image === 'undefined' || typeof document === 'undefined') return Promise.resolve(undefined);
+  const cached = logoImageCache.get(src);
+  if (cached) return cached;
 
-    const canvas = document.createElement('canvas');
-    canvas.width = image.naturalWidth;
-    canvas.height = image.naturalHeight;
-    const context = canvas.getContext('2d');
-    if (!context) return undefined;
+  const pending = (async (): Promise<QuotePdfImage | undefined> => {
+    try {
+      const image = new Image();
+      image.decoding = 'async';
+      image.src = src;
+      await image.decode();
 
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0);
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext('2d');
+      if (!context) return undefined;
 
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-    if (!blob) return undefined;
-    return {
-      bytes: new Uint8Array(await blob.arrayBuffer()),
-      width: canvas.width,
-      height: canvas.height,
-    };
-  } catch {
-    return undefined;
-  }
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0);
+
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+      if (!blob) return undefined;
+      return {
+        bytes: new Uint8Array(await blob.arrayBuffer()),
+        width: canvas.width,
+        height: canvas.height,
+      };
+    } catch {
+      return undefined;
+    }
+  })().then((result) => {
+    if (!result) logoImageCache.delete(src);
+    return result;
+  });
+
+  logoImageCache.set(src, pending);
+  return pending;
 };

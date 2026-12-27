@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card } from '@/shared/ui/Card';
 import { PrintLocationBadge } from '@/shared/ui/PrintLocationBadge';
@@ -10,11 +10,16 @@ import {
   type DashboardLaneKey,
 } from '@/features/workflow/model/operations';
 import { requestGmailReadAccess } from '@/api/gmail/client';
-import { GmailThreadPicker } from '@/features/gmail/components/GmailThreadPicker';
 import { useGmailInbox } from '@/features/gmail/hooks/useGmailInbox';
 import { gmailInboxActionCount, refreshGmailInbox } from '@/features/gmail/state/gmailInboxStore';
 import { AlertTriangle, ExternalLink, RefreshCw, Search, Settings } from 'lucide-react';
 import gmailIcon from '@/shared/assets/icons/gmail.svg';
+
+const GmailThreadPicker = lazy(() =>
+  import('@/features/gmail/components/GmailThreadPicker').then((module) => ({
+    default: module.GmailThreadPicker,
+  })),
+);
 
 const laneOrder: DashboardLaneKey[] = ['toBeConfirmed', 'readyToPrint', 'printing'];
 
@@ -33,49 +38,60 @@ const laneEmptyCopy: Record<DashboardLaneKey, { title: string; description: stri
   },
 };
 
-const projectMatchesSearch = (values: Array<string | undefined>, search: string) => {
-  const normalizedSearch = search.trim().toLowerCase();
-  if (!normalizedSearch) return true;
-
-  return values.some((value) => value?.toLowerCase().includes(normalizedSearch));
-};
-
 export const Dashboard = () => {
   const navigate = useNavigate();
   const { projectSummaries: projects, projectsLoading, projectsLoadError } = useProjects();
   const [search, setSearch] = useState('');
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
-  const visibleProjects = useMemo(
-    () =>
-      projects.filter((project) =>
-        projectMatchesSearch(
-          [project.id, project.studentName, project.studentNumber, project.course, project.lecturer],
-          search,
-        ),
-      ),
-    [projects, search],
-  );
+
+  const visibleProjects = useMemo(() => {
+    const normalizedSearch = search.trim().toLowerCase();
+    if (!normalizedSearch) return projects;
+
+    return projects.filter(
+      (project) =>
+        project.id.toLowerCase().includes(normalizedSearch) ||
+        project.studentName?.toLowerCase().includes(normalizedSearch) ||
+        project.studentNumber?.toLowerCase().includes(normalizedSearch) ||
+        project.course?.toLowerCase().includes(normalizedSearch) ||
+        project.lecturer?.toLowerCase().includes(normalizedSearch),
+    );
+  }, [projects, search]);
 
   const lanes = useMemo(() => buildDashboardLanes(visibleProjects), [visibleProjects]);
 
   const totals = useMemo(() => {
-    const operationalProjects = projects.filter(
-      (project) =>
-        project.state !== 'CLOSED' &&
-        project.state !== 'CANCELLED' &&
-        project.state !== 'READY_FOR_COLLECTION' &&
-        project.state !== 'PARTIALLY_COLLECTED',
-    );
-    const allParts = operationalProjects.flatMap((project) => project.parts);
+    let totalParts = 0;
+    let inQueue = 0;
+    let printing = 0;
+    let printed = 0;
 
-    return {
-      totalParts: allParts.length,
-      inQueue: allParts.filter((part) => part.printStatus === 'READY' || part.printStatus === 'VERIFIED')
-        .length,
-      printing: allParts.filter((part) => part.printStatus === 'PRINTING').length,
-      printed: allParts.filter((part) => ['PRINTED', 'POST_PROCESSING'].includes(part.printStatus)).length,
-    };
+    for (const project of projects) {
+      if (
+        project.state === 'CLOSED' ||
+        project.state === 'CANCELLED' ||
+        project.state === 'READY_FOR_COLLECTION' ||
+        project.state === 'PARTIALLY_COLLECTED'
+      )
+        continue;
+
+      for (const part of project.parts) {
+        totalParts += 1;
+        if (part.printStatus === 'READY' || part.printStatus === 'VERIFIED') inQueue += 1;
+        else if (part.printStatus === 'PRINTING') printing += 1;
+        else if (part.printStatus === 'PRINTED' || part.printStatus === 'POST_PROCESSING') printed += 1;
+      }
+    }
+
+    return { totalParts, inQueue, printing, printed };
   }, [projects]);
+
+  const handleOpenProject = useCallback(
+    (projectId: string) => {
+      navigate(`/project/${projectId}`);
+    },
+    [navigate],
+  );
 
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col gap-5">
@@ -142,11 +158,7 @@ export const Dashboard = () => {
                   <LaneEmptyState laneKey={laneKey} />
                 ) : (
                   laneProjects.map((project) => (
-                    <ProjectRow
-                      key={project.id}
-                      project={project}
-                      onOpen={() => navigate(`/project/${project.id}`)}
-                    />
+                    <ProjectRow key={project.id} project={project} onOpen={handleOpenProject} />
                   ))
                 )}
               </div>
@@ -161,13 +173,17 @@ export const Dashboard = () => {
         </div>
       )}
 
-      <GmailThreadPicker
-        open={isEmailModalOpen}
-        actionMode
-        onClose={() => setIsEmailModalOpen(false)}
-        onSelect={(item) => navigate('/project/new', { state: { gmailThreadId: item.threadId } })}
-        onOpenProject={(id) => navigate(`/project/${id}`)}
-      />
+      {isEmailModalOpen && (
+        <Suspense fallback={null}>
+          <GmailThreadPicker
+            open={isEmailModalOpen}
+            actionMode
+            onClose={() => setIsEmailModalOpen(false)}
+            onSelect={(item) => navigate('/project/new', { state: { gmailThreadId: item.threadId } })}
+            onOpenProject={handleOpenProject}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };
@@ -322,64 +338,66 @@ const CompactMetric = ({ label, value, tone }: { label: string; value: number; t
   </div>
 );
 
-const ProjectRow = ({
-  project,
-  onOpen,
-}: {
-  project: ReturnType<typeof useProjects>['projectSummaries'][number];
-  onOpen: () => void;
-}) => {
-  const counts = getPartCounts(project);
+const ProjectRow = memo(
+  ({
+    project,
+    onOpen,
+  }: {
+    project: ReturnType<typeof useProjects>['projectSummaries'][number];
+    onOpen: (projectId: string) => void;
+  }) => {
+    const counts = getPartCounts(project);
 
-  return (
-    <Card
-      className="forge-work-card group cursor-pointer px-3 py-3 transition hover:-translate-y-0.5 hover:border-[color:var(--forge-gold-border)] hover:shadow-md"
-      onClick={onOpen}
-    >
-      <div className="flex items-start gap-3">
-        <div className="forge-priority-large shrink-0 px-2 py-1.5 text-[1.2rem] font-black leading-none text-slate-950 dark:text-slate-100">
-          #{project.priorityNumber}
+    return (
+      <Card
+        className="forge-work-card group cursor-pointer px-3 py-3 transition hover:-translate-y-0.5 hover:border-[color:var(--forge-gold-border)] hover:shadow-md"
+        onClick={() => onOpen(project.id)}
+      >
+        <div className="flex items-start gap-3">
+          <div className="forge-priority-large shrink-0 px-2 py-1.5 text-[1.2rem] font-black leading-none text-slate-950 dark:text-slate-100">
+            #{project.priorityNumber}
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[0.98rem] font-black leading-tight text-slate-950 dark:text-slate-100">
+              {project.studentName || 'Unnamed Project'}
+            </h3>
+            <p className="mt-1 truncate text-xs font-semibold tracking-[0.04em] text-slate-500 dark:text-slate-400">
+              {project.studentNumber || 'No student number'} {project.course ? `- ${project.course}` : ''}
+            </p>
+          </div>
+          <PrintLocationBadge label={project.printLabel} className="mt-0.5 max-w-[35%] shrink-0" />
         </div>
 
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[0.98rem] font-black leading-tight text-slate-950 dark:text-slate-100">
-            {project.studentName || 'Unnamed Project'}
-          </h3>
-          <p className="mt-1 truncate text-xs font-semibold tracking-[0.04em] text-slate-500 dark:text-slate-400">
-            {project.studentNumber || 'No student number'} {project.course ? `- ${project.course}` : ''}
-          </p>
+        <div className="mt-4 grid min-h-[3.55rem] grid-cols-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[var(--forge-panel)]">
+          <StatusCell
+            label={counts.total === 1 ? 'Part' : 'Parts'}
+            value={counts.total}
+            tone="text-sky-700 dark:text-sky-300"
+          />
+          <StatusCell
+            label="Queue"
+            value={counts.ready}
+            tone="text-amber-700 dark:text-amber-300"
+            withDivider
+          />
+          <StatusCell
+            label="Printing"
+            value={counts.printing}
+            tone="text-indigo-700 dark:text-indigo-300"
+            withDivider
+          />
+          <StatusCell
+            label="Printed"
+            value={counts.printed}
+            tone="text-emerald-700 dark:text-emerald-300"
+            withDivider
+          />
         </div>
-        <PrintLocationBadge label={project.printLabel} className="mt-0.5 max-w-[35%] shrink-0" />
-      </div>
-
-      <div className="mt-4 grid min-h-[3.55rem] grid-cols-4 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[var(--forge-panel)]">
-        <StatusCell
-          label={counts.total === 1 ? 'Part' : 'Parts'}
-          value={counts.total}
-          tone="text-sky-700 dark:text-sky-300"
-        />
-        <StatusCell
-          label="Queue"
-          value={counts.ready}
-          tone="text-amber-700 dark:text-amber-300"
-          withDivider
-        />
-        <StatusCell
-          label="Printing"
-          value={counts.printing}
-          tone="text-indigo-700 dark:text-indigo-300"
-          withDivider
-        />
-        <StatusCell
-          label="Printed"
-          value={counts.printed}
-          tone="text-emerald-700 dark:text-emerald-300"
-          withDivider
-        />
-      </div>
-    </Card>
-  );
-};
+      </Card>
+    );
+  },
+);
 
 const StatusCell = ({
   label,

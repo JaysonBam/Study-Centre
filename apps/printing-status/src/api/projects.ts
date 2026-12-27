@@ -1,4 +1,7 @@
-import { supabase } from './_internal/supabase';
+import { invokePublicRpc } from './_internal/supabase';
+import type { PublicProjectDto } from './types';
 
 export const getPublicProject = (projectCode: string) =>
-  supabase.rpc('get_public_project_status', { project_code: projectCode });
+  invokePublicRpc<PublicProjectDto | PublicProjectDto[]>('get_public_project_status', {
+    project_code: projectCode,
+  });
