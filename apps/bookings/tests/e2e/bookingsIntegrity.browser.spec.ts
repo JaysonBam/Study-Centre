@@ -448,3 +448,43 @@ test('delayed collection project responses cannot overwrite or close a newly sel
   await expect(workspace.getByRole('heading', { name: 'PRJ02', exact: true })).toBeVisible()
   await expect(page.getByText('Delayed PRJ03 failure', { exact: true })).not.toBeVisible()
 })
+
+test('settings wait for every list and preserve concurrent color and hours edits', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  const release = Promise.withResolvers<void>()
+  await page.route('**/rest/v1/rooms*', async route => {
+    await release.promise
+    await route.fallback()
+  })
+  await page.goto('/settings')
+  const course = page.locator('input[value="Course 1"]')
+  await expect(course).toBeDisabled()
+  release.resolve()
+  await expect(course).toBeEnabled()
+  await course.fill('Renamed')
+  await db.exec(`update courses set color_hex = '#456789';
+    update settings set value = '{"start":"07:00","end":"18:00"}' where key = 'operation_hours'`)
+  await page.getByLabel('Start Time', { exact: true }).first().fill('09:00')
+  await page.getByRole('button', { name: 'Save All Changes' }).click()
+  await expect(page.getByText(/Settings changed at another desk/)).toBeVisible()
+  expect((await db.query('select name, color_hex from courses')).rows).toEqual([{ name: 'Renamed', color_hex: '#456789' }])
+  expect((await db.query("select value from settings where key = 'operation_hours'")).rows[0].value).toEqual({ start: '07:00', end: '18:00' })
+})
+
+test('report refuses a duplicate booking across full pages even if the count stays equal', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  const orders: (string | null)[] = []
+  await page.route('**/rest/v1/bookings*', route => {
+    const params = new URL(route.request().url()).searchParams
+    orders.push(params.get('order'))
+    const offset = Number(params.get('offset'))
+    return route.fulfill({
+      headers: { 'Access-Control-Expose-Headers': 'Content-Range', 'Content-Range': offset ? '1-1/2' : '0-0/2' },
+      json: [{ id: 1, room_id: 1, booking_day: '2026-10-02', start_time: '09:00', end_time: '10:00' }],
+    })
+  })
+  await page.goto('/report')
+  await page.getByRole('button', { name: 'Download Excel Report' }).click()
+  await expect(page.getByText('Bookings changed during export. Please retry.')).toBeVisible()
+  expect(orders).toEqual(['id.asc', 'id.asc'])
+})

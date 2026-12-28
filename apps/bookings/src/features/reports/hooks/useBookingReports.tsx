@@ -72,17 +72,19 @@ export function useBookingReports() {
         const size = rows.length;
         while (rows.length < count && size > 0) {
           const offset = rows.length;
-          const pages = await Promise.all([
+          const pages: Awaited<ReturnType<typeof page>>[] = await Promise.all([
             page(offset, size),
             ...(offset + size < count ? [page(offset + size, size)] : []),
           ]);
           for (const result of pages) {
-            if (result.data.length !== Math.min(size, count - rows.length))
+            if (result.count !== count || result.data.length !== Math.min(size, count - rows.length))
               throw new Error('Bookings changed during export. Please retry.');
             rows.push(...result.data);
           }
         }
         if (rows.length !== count) throw new Error('Incomplete booking report. Please retry.');
+        if (rows.some((row, index) => index > 0 && row.id <= rows[index - 1].id))
+          throw new Error('Bookings changed during export. Please retry.');
         return rows;
       };
       const [bookings, { data: rooms, error: roomsError }, { data: courses, error: coursesError }, XLSX] =

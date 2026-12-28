@@ -18,6 +18,7 @@ export function useSettingsEditor() {
   const savedRooms = useRef(new Map<number, RoomRow>());
   const savedCourses = useRef(new Map<number, CourseRow>());
   const savedSettings = useRef(new Map<string, string>());
+  const originalSettings = useRef(new Map<string, unknown>());
   const [ready, setReady] = useState(false);
   const [savingAll, setSavingAll] = useState(false);
 
@@ -75,7 +76,12 @@ export function useSettingsEditor() {
   const handleCloseSnackbar = () => setSnackbar({ ...snackbar, open: false });
 
   async function loadAll(isCancelled: () => boolean = () => false) {
-    await Promise.all([fetchRooms(isCancelled), fetchCourses(isCancelled), fetchSettings(isCancelled)]);
+    const loaded = await Promise.all([
+      fetchRooms(isCancelled),
+      fetchCourses(isCancelled),
+      fetchSettings(isCancelled),
+    ]);
+    if (!isCancelled()) setReady(loaded.every(Boolean));
   }
 
   async function fetchRooms(isCancelled: () => boolean = () => false) {
@@ -96,6 +102,7 @@ export function useSettingsEditor() {
       borrowMap[r.id] = (r.borrowable_items ?? []).join(', ');
     });
     setBorrowableInputs(borrowMap);
+    return true;
   }
 
   async function fetchCourses(isCancelled: () => boolean = () => false) {
@@ -110,6 +117,7 @@ export function useSettingsEditor() {
     const rows = ((data ?? []) as CourseRow[]).sort((a, b) => a.name.localeCompare(b.name));
     savedCourses.current = new Map(rows.map((row) => [row.id, row]));
     setCourses(rows);
+    return true;
   }
 
   async function fetchSettings(isCancelled: () => boolean = () => false) {
@@ -158,7 +166,12 @@ export function useSettingsEditor() {
     setTestingEnabled(testing.enabled);
     setTestingDate(testing.date);
     setTestingTime(testing.time);
-    setReady(true);
+    originalSettings.current = new Map([
+      ['operation_hours', hours],
+      ['saturday_hours', sat],
+      ['testing_clock', test],
+    ]);
+    return true;
   }
 
   async function createCourse(name: string, color_hex?: string) {
@@ -204,6 +217,7 @@ export function useSettingsEditor() {
   }
 
   async function saveAllRooms() {
+    if (!ready || savingAll) return;
     if (
       !isBookingTime(opStart) ||
       !isBookingTime(opEnd) ||
@@ -343,10 +357,7 @@ export function useSettingsEditor() {
         existingCourses.map(async (course) => {
           const previous = savedCourses.current.get(course.id)!;
           if (previous.name === course.name && previous.color_hex === course.color_hex) return;
-          const { data: updated, error } = await updateCourse(course.id, {
-            name: course.name,
-            color_hex: course.color_hex ?? null,
-          });
+          const { data: updated, error } = await updateCourse(course, previous);
           if (error) throw error;
           if (updated?.length !== 1 || updated[0].id !== course.id) {
             throw new Error(`Could not update course "${course.name}".`);
@@ -391,9 +402,12 @@ export function useSettingsEditor() {
       })) {
         const serialized = JSON.stringify(value);
         if (savedSettings.current.get(key) === serialized) continue;
-        const { data, error } = await saveSetting({ key, value });
+        const { data, error } = await saveSetting(key, value, originalSettings.current.get(key));
+        if (error?.code === 'PGRST116' || error?.code === '23505')
+          throw new Error('Settings changed at another desk. Reload before saving.');
         if (error) throw error;
         if (data?.key !== key) throw new Error('Could not save ' + key);
+        originalSettings.current.set(key, value);
         savedSettings.current.set(key, serialized);
       }
       setSnackbar({ open: true, message: 'All settings saved successfully', severity: 'success' });
