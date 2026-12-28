@@ -1,7 +1,4 @@
 import { subscribeToBookings, listScheduleBookings } from '@/api/bookings';
-import { getOperationHours } from '@/api/settings';
-import { listRooms } from '@/api/rooms';
-import { sortRoomsForSchedule } from '@/api/scheduleBootstrap';
 import React, { useMemo, useEffect, useState, useCallback, useRef } from 'react';
 import { format, addMinutes } from 'date-fns';
 import BookingCell from './BookingCell';
@@ -9,7 +6,7 @@ import { getBookingSoftState } from '../model/helpers';
 import { applyConfirmedSchedulePatch } from '../model/schedulePatch';
 import type { ConfirmedSchedulePatch, GridBookingRow } from '../types';
 import { useNow } from '../context/NowContext';
-import { CircularProgress, Box, Table, TableBody, TableRow, TableHead } from '@mui/material';
+import { Alert, Button, CircularProgress, Box, Table, TableBody, TableRow, TableHead } from '@mui/material';
 import { StyledTableContainer, StyledHeaderCell, StyledCornerCell, StyledTimeCell } from './styles';
 
 interface Room {
@@ -20,10 +17,8 @@ interface Room {
 
 interface BookingGridProps {
   selectedDate: Date;
-  rooms?: Room[];
-  bookings?: GridBookingRow[];
-  openingHours?: { start: string; end: string };
-  scheduleReady?: boolean;
+  rooms: Room[];
+  openingHours: { start: string; end: string };
   initialBookingsPending?: boolean;
   initialBookings?: { date: string; rows: GridBookingRow[] } | null;
   onCellClick: (roomId: string, timeSlotIso: string) => void;
@@ -34,14 +29,7 @@ interface BookingGridProps {
   highlightedBookingId?: string | null;
   confirmedPatch?: ConfirmedSchedulePatch | null;
   refreshTrigger?: number;
-  showToast?: (title: string, description: string, severity?: 'success' | 'error' | 'info') => void;
 }
-
-const defaultRooms: Room[] = [
-  { id: 'r1', name: 'Room 1' },
-  { id: 'r2', name: 'Room 2' },
-  { id: 'r3', name: 'Room 3' },
-];
 
 export function mapScheduleBookingRows(rows: unknown[]): GridBookingRow[] {
   return rows.map((raw) => {
@@ -72,10 +60,8 @@ type CellSlotEntry = { booking: GridBookingRow; isStart: boolean };
 
 export const BookingGrid: React.FC<BookingGridProps> = ({
   selectedDate,
-  rooms: roomsProp,
-  bookings: bookingsProp,
-  openingHours: openingHoursProp,
-  scheduleReady = true,
+  rooms,
+  openingHours,
   initialBookingsPending = false,
   initialBookings = null,
   onCellClick,
@@ -86,13 +72,9 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
   highlightedBookingId,
   confirmedPatch = null,
   refreshTrigger = 0,
-  showToast = () => {},
 }) => {
   const dateStr = format(selectedDate, 'yyyy-MM-dd');
-  const [rooms, setRooms] = useState<Room[]>(roomsProp && roomsProp.length > 0 ? roomsProp : defaultRooms);
-  const [openingHours, setOpeningHours] = useState<{ start: string; end: string }>(
-    openingHoursProp ?? { start: '06:00', end: '21:00' },
-  );
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState<GridBookingRow[]>([]);
   const [appliedPatchSeq, setAppliedPatchSeq] = useState(0);
@@ -100,7 +82,7 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
 
   const fetchSeqRef = useRef(0);
   const consumedInitialDayRef = useRef<string | null>(null);
-  const needsInitialReconcileRef = useRef<string | null>(null);
+  const needsInitialReconcileRef = useRef<string | null>(dateStr);
   const subscribedDayRef = useRef<string | null>(null);
   const headerCellRefs = useRef<Map<string, HTMLTableCellElement>>(new Map());
 
@@ -126,80 +108,25 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
     activeHoverRef.current = { roomEl: nextRoomEl, timeEl: nextTimeEl };
   }, []);
 
-  useEffect(() => {
-    if (roomsProp && roomsProp.length > 0) setRooms(roomsProp);
-  }, [roomsProp]);
-
-  useEffect(() => {
-    if (openingHoursProp) setOpeningHours(openingHoursProp);
-  }, [openingHoursProp]);
-
-  useEffect(() => {
-    if (!scheduleReady) return;
-    if (roomsProp && roomsProp.length > 0 && openingHoursProp) return;
-    let active = true;
-    const load = async () => {
-      try {
-        const [{ data: roomsData, error: roomsErr }, { data: hoursData }] = await Promise.all([
-          roomsProp && roomsProp.length > 0 ? Promise.resolve({ data: null, error: null }) : listRooms(),
-          openingHoursProp ? Promise.resolve({ data: null }) : getOperationHours(),
-        ]);
-        if (!active) return;
-        if (roomsErr) {
-          showToast('Error', 'Failed to load rooms', 'error');
-        } else if (roomsData) {
-          const fetched = (roomsData as Array<Record<string, unknown>>)
-            .filter((r) => r.is_available !== false)
-            .map((r) => ({
-              id: String(r.id),
-              name: String(r.name ?? ''),
-              dynamic_labels: (r.dynamic_labels as string[] | null | undefined) ?? null,
-            }));
-          setRooms(sortRoomsForSchedule(fetched));
-        }
-        if (hoursData && hoursData.value) {
-          const val = hoursData.value as Record<string, string | undefined>;
-          setOpeningHours({
-            start: val.start ?? val.open ?? '06:00',
-            end: val.end ?? val.close ?? '21:00',
-          });
-        }
-      } catch {
-        if (active) showToast('Error', 'Failed to load grid configuration', 'error');
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [scheduleReady, roomsProp, openingHoursProp, showToast]);
-
-  const fetchBookings = useCallback(
-    async (targetDate: string) => {
-      const seq = ++fetchSeqRef.current;
-      if (needsInitialReconcileRef.current === targetDate) {
-        needsInitialReconcileRef.current = null;
-      }
-      try {
-        const { data: bookingsData, error: bookingsErr } = await listScheduleBookings(targetDate);
-        if (seq !== fetchSeqRef.current) return;
-        if (bookingsErr) {
-          showToast('Error', 'Failed to load bookings', 'error');
-          setLoading(false);
-          return;
-        }
-        if (bookingsData) {
-          setBookings(mapScheduleBookingRows(bookingsData));
-        }
-        setLoading(false);
-      } catch {
-        if (seq !== fetchSeqRef.current) return;
-        showToast('Error', 'Failed to refresh bookings', 'error');
-        setLoading(false);
-      }
-    },
-    [showToast],
-  );
+  const fetchBookings = useCallback(async (targetDate: string) => {
+    const seq = ++fetchSeqRef.current;
+    if (subscribedDayRef.current === targetDate && needsInitialReconcileRef.current === targetDate) {
+      needsInitialReconcileRef.current = null;
+    }
+    try {
+      const { data: bookingsData, error: bookingsErr } = await listScheduleBookings(targetDate);
+      if (seq !== fetchSeqRef.current) return;
+      if (bookingsErr || !Array.isArray(bookingsData)) throw bookingsErr;
+      setBookings(mapScheduleBookingRows(bookingsData));
+      setFailed(false);
+    } catch {
+      if (seq !== fetchSeqRef.current) return;
+      setBookings([]);
+      setFailed(true);
+    } finally {
+      if (seq === fetchSeqRef.current) setLoading(false);
+    }
+  }, []);
 
   // Invalidate any older in-flight read as soon as a server-confirmed mutation arrives.
   useEffect(() => {
@@ -208,12 +135,6 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
   }, [confirmedPatch]);
 
   useEffect(() => {
-    if (bookingsProp && bookingsProp.length > 0) {
-      setBookings(bookingsProp);
-      setLoading(false);
-      return;
-    }
-    if (!scheduleReady) return;
     if (refreshTrigger === 0 && initialBookingsPending) return;
     if (
       refreshTrigger === 0 &&
@@ -233,15 +154,7 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
       return;
     }
     void fetchBookings(dateStr);
-  }, [
-    dateStr,
-    bookingsProp,
-    scheduleReady,
-    initialBookingsPending,
-    initialBookings,
-    refreshTrigger,
-    fetchBookings,
-  ]);
+  }, [dateStr, initialBookingsPending, initialBookings, refreshTrigger, fetchBookings]);
 
   useEffect(() => {
     onBookingsChange?.(bookings);
@@ -263,16 +176,15 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
   }, [bookings, currentTime, onStatusCountsChange]);
 
   useEffect(() => {
-    if ((bookingsProp && bookingsProp.length > 0) || !scheduleReady) return;
-
     const unsubscribe = subscribeToBookings(
       dateStr,
       () => {
         void fetchBookings(dateStr);
       },
       () => {
+        const reconnect = subscribedDayRef.current === dateStr;
         subscribedDayRef.current = dateStr;
-        if (needsInitialReconcileRef.current === dateStr) {
+        if (reconnect || needsInitialReconcileRef.current === dateStr) {
           void fetchBookings(dateStr);
         }
       },
@@ -281,7 +193,7 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
       if (subscribedDayRef.current === dateStr) subscribedDayRef.current = null;
       unsubscribe();
     };
-  }, [dateStr, bookingsProp, scheduleReady, fetchBookings]);
+  }, [dateStr, fetchBookings]);
 
   const timeSlots = useMemo(() => {
     const [sh, sm] = openingHours.start.split(':').map(Number);
@@ -378,6 +290,12 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
     handleCellHover(null, null);
   }, [handleCellHover]);
 
+  if (failed)
+    return (
+      <Alert severity="error" action={<Button onClick={() => void fetchBookings(dateStr)}>Retry</Button>}>
+        Could not load bookings for this day.
+      </Alert>
+    );
   if (loading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>

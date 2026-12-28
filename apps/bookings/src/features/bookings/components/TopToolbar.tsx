@@ -15,6 +15,7 @@ interface TopToolbarProps {
   onDateChange: (d: Date) => void;
   onBookClick: () => void;
   bookOpening?: boolean;
+  bookDisabled?: boolean;
   onSearchClick?: () => void;
   currentUser?: string;
   onUserChange?: (name: string) => void;
@@ -28,6 +29,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onDateChange,
   onBookClick,
   bookOpening = false,
+  bookDisabled = false,
   onSearchClick,
   currentUser,
   onUserChange,
@@ -90,7 +92,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           size="small"
           startIcon={bookOpening ? <CircularProgress size={14} color="inherit" /> : <AddIcon />}
           onClick={onBookClick}
-          disabled={bookOpening}
+          disabled={bookDisabled}
           color="primary"
         >
           BOOK

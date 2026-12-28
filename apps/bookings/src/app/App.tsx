@@ -3,7 +3,7 @@ import { getCurrentProfile } from '@/api/profiles';
 import { clearScheduleBootstrap, prefetchScheduleBootstrap } from '@/api/scheduleBootstrap';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { Box, Toolbar } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CustomThemeProvider } from '@/shared/context/ThemeContext';
 
 import LoginPage from '@/pages/login/LoginPage';
@@ -45,11 +45,11 @@ function Layout({
   const location = useLocation();
   const [currentUser, setCurrentUser] = useState<User | undefined>(undefined);
   const [loading, setLoading] = useState(true);
+  const awaitingInitialProfile = useRef(true);
 
   useEffect(() => {
     let cancelled = false;
     let checking = false;
-    let didPrefetch = false;
     let expiryTimer: ReturnType<typeof setTimeout> | undefined;
     const getProfile = async () => {
       if (checking || cancelled) return;
@@ -59,8 +59,14 @@ function Layout({
           data: { session },
           error: sessionError,
         } = await getSession();
-        if (session?.user.email && !sessionError && !didPrefetch && location.pathname === '/bookings') {
-          didPrefetch = true;
+        if (cancelled) return;
+        // On later visits the schedule has already started its own reads.
+        if (
+          session?.user.email &&
+          !sessionError &&
+          awaitingInitialProfile.current &&
+          location.pathname === '/bookings'
+        ) {
           prefetchScheduleBootstrap();
         }
         const { data: profile, error } =
@@ -88,6 +94,7 @@ function Layout({
           authorisation: profile.authorisation,
           analytics: profile.analytics,
         });
+        awaitingInitialProfile.current = false;
         setLoading(false);
         clearTimeout(expiryTimer);
         if (profile.access_expires_at) {
@@ -127,6 +134,7 @@ function Layout({
     });
     return () => {
       cancelled = true;
+      if (location.pathname === '/bookings') clearScheduleBootstrap();
       clearTimeout(expiryTimer);
       clearInterval(interval);
       window.removeEventListener('focus', getProfile);

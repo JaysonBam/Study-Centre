@@ -662,3 +662,57 @@ test('retry after a rejected second course keeps the first ID without duplicatin
   expect((await db.query("select id from courses where name = 'Changed'")).rows).toEqual([first])
   expect((await db.query('select name from courses order by id')).rows.map(row => row.name)).toEqual(['Course 1', 'Changed', 'Second'])
 })
+
+for (const resource of ['rooms', 'settings', 'bookings']) {
+  test(`failed schedule read of ${resource} blocks the grid until retry`, async ({ page, context }) => {
+    await seedBookingsClock('10:30')
+    await prepareContext(context, accounts.user)
+    const url = '**/rest/v1/' + resource + '*'
+    await page.route(url, route => route.fulfill({ status: 403, json: { message: 'Unavailable' } }))
+    await page.goto('/bookings')
+    await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible({timeout:5000})
+    await expect(page.locator('main table')).toHaveCount(0)
+    await expect(page.getByText('Room 1', {exact:true})).toHaveCount(0)
+    await page.unroute(url)
+    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    await expect(page.locator('main table')).toBeVisible()
+    await expect(page.getByText('Room 1', {exact:true})).toBeVisible()
+  })
+}
+
+test('empty group delete response keeps the edit open and never claims success', async ({ page, context }) => {
+  await seedBookingsClock('10:30')
+  await db.exec(`
+    insert into rooms(name, max_people, min_people) values ('Room 2', 8, 1);
+    insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state, bulk_booking_id)
+    values (1,1,'2026-10-02','10:00','11:00','Group lead','Active','group-delete'),
+           (2,1,'2026-10-02','10:00','11:00','Group lead','Active','group-delete');
+  `)
+  await prepareContext(context, accounts.user)
+  await page.route('**/rest/v1/bookings*', route => route.request().method() === 'DELETE'
+    ? route.fulfill({json:[]}) : route.fallback())
+  await page.goto('/bookings')
+  const edit = await openEditDialog(page, 'Group lead')
+  await edit.getByRole('button', { name: 'Delete', exact: true }).click()
+  await page.getByRole('button', { name: 'Delete Entire Group' }).click()
+  await expect(edit.getByText(/Could not confirm the entire group/)).toBeVisible({timeout:5000})
+  await expect(page.getByText(/Booking deleted/)).toHaveCount(0)
+  expect((await db.query('select id from bookings')).rows).toHaveLength(2)
+})
+
+test('returning to Bookings reads room changes made between visits', async ({ page, context }) => {
+  await seedBookingsClock('10:30')
+  await prepareContext(context, accounts.user)
+  await page.goto('/bookings')
+  await expect(page.getByText('Room 1', { exact: true })).toBeVisible()
+  for (const name of ['First rename', 'Second rename']) {
+    await page.evaluate(() => {
+      history.pushState({}, '', '/document')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    await expect(page.locator('main table')).toHaveCount(0)
+    await db.query('update rooms set name = $1 where id = 1', [name])
+    await page.goBack()
+    await expect(page.getByText(name, { exact: true })).toBeVisible()
+  }
+})

@@ -67,6 +67,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
     contentRef,
     clearFieldError,
     isBulkEdit,
+    groupReady,
     bulkGroupBookings,
     isBulkBooking,
     setIsBulkBooking,
@@ -543,7 +544,11 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
                 <MenuItem value="Ended">Ended</MenuItem>
               </TextField>
             </Box>
-            <Button color="error" onClick={handleDelete} disabled={loading}>
+            <Button
+              color="error"
+              onClick={handleDelete}
+              disabled={loading || (!!prefill?.booking?.bulk_booking_id && !groupReady)}
+            >
               Delete
             </Button>
             <Button variant="contained" onClick={() => handleSave(selectedState)} disabled={loading}>

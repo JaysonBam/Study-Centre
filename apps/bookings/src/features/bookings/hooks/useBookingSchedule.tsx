@@ -6,10 +6,8 @@ import {
   updateBooking,
   updateBookingGroupState,
 } from '@/api/bookings';
-import { getOperationHours } from '@/api/settings';
 import {
   consumeScheduleBootstrap,
-  parseOpeningHours,
   type OpeningHoursValue,
   type ScheduleCourse,
   type ScheduleRoom,
@@ -34,6 +32,7 @@ export function useBookingSchedule() {
   const dateChosenRef = useRef(false);
   const selectDate = useCallback((date: Date) => {
     dateChosenRef.current = true;
+    setInitialBookings(null);
     setSelectedDate(date);
   }, []);
 
@@ -75,7 +74,7 @@ export function useBookingSchedule() {
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelData, setPanelData] = useState<any>(null);
-  const [bookOpening, setBookOpening] = useState(false);
+  const [scheduleFailed, setScheduleFailed] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [highlightedBookingId, setHighlightedBookingId] = useState<string | null>(null);
   const [refreshGridTrigger, setRefreshGridTrigger] = useState(0);
@@ -118,8 +117,7 @@ export function useBookingSchedule() {
         if (!active) return;
         if (error || !data) {
           console.error('Failed to load initial data', error);
-          showToast('Error', 'Failed to load rooms and courses. Please refresh.', 'error');
-          setScheduleReady(true);
+          setScheduleFailed(true);
           return;
         }
         setRooms(data.rooms);
@@ -135,14 +133,13 @@ export function useBookingSchedule() {
       .catch((error) => {
         if (!active) return;
         console.error('Failed to load initial data', error);
-        showToast('Error', 'Failed to load rooms and courses. Please refresh.', 'error');
-        setScheduleReady(true);
+        setScheduleFailed(true);
       });
 
     void bookingsPromise
       .then((result) => {
         if (!active) return;
-        if (result && !result.error && result.data) {
+        if (!dateChosenRef.current && result && !result.error && result.data) {
           setInitialBookings({ date: result.date, rows: mapScheduleBookingRows(result.data) });
         }
         setInitialBookingsPending(false);
@@ -173,23 +170,10 @@ export function useBookingSchedule() {
     setCreationStartTime(null);
   }, []);
 
-  const handleBookClick = useCallback(async () => {
-    let now: Date;
-    let hours: OpeningHoursValue;
-
-    if (scheduleReady && openingHours) {
-      now = new Date(currentTime.getTime());
-      hours = openingHours;
-    } else {
-      setBookOpening(true);
-      try {
-        const [fetchedTime, { data: settings }] = await Promise.all([getTime(), getOperationHours()]);
-        now = fetchedTime;
-        hours = parseOpeningHours(settings?.value);
-      } finally {
-        setBookOpening(false);
-      }
-    }
+  const handleBookClick = useCallback(() => {
+    if (!scheduleReady || !openingHours || !rooms.length) return;
+    const now = new Date(currentTime.getTime());
+    const hours = openingHours;
 
     const [closeH, closeM] = hours.end.split(':').map(Number);
     const [openH, openM] = hours.start.split(':').map(Number);
@@ -220,7 +204,7 @@ export function useBookingSchedule() {
     setPanelData({ timeSlot: bookingStart.toISOString() });
     setCreationStartTime(Date.now());
     setPanelOpen(true);
-  }, [selectedDate, scheduleReady, openingHours, currentTime]);
+  }, [selectedDate, scheduleReady, openingHours, currentTime, rooms.length]);
 
   const handleCellClick = useCallback((roomId: string, timeSlotIso: string) => {
     setPanelData({ roomId, timeSlot: timeSlotIso });
@@ -238,10 +222,10 @@ export function useBookingSchedule() {
       void Promise.all([getBooking(bookingId), listAvailabilityBookings(dayStr)])
         .then(([bookingRes, availabilityRes]) => {
           if (seq !== bookingClickSeqRef.current) return;
-          if (bookingRes.error) {
+          if (bookingRes.error || !bookingRes.data) {
             console.error('Error fetching booking', bookingRes.error);
             showToast('Error', 'Could not load full booking details', 'error');
-            setPanelData({ bookingId });
+            closeBookingPanel();
             return;
           }
           const initialDayBookings =
@@ -254,10 +238,10 @@ export function useBookingSchedule() {
           if (seq !== bookingClickSeqRef.current) return;
           console.error('Failed to load booking', e);
           showToast('Error', 'Failed to load booking details', 'error');
-          setPanelData({ bookingId });
+          closeBookingPanel();
         });
     },
-    [selectedDate, showToast],
+    [selectedDate, showToast, closeBookingPanel],
   );
 
   const handleQuickAction = useCallback(
@@ -417,8 +401,7 @@ export function useBookingSchedule() {
             }
           } else {
             // Group end only updates state, not individual timings.
-            const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
-            if (error) throw error;
+            await updateBookingGroupState(booking.bulk_booking_id, bookingId, { state: newState });
             setRefreshGridTrigger((prev) => prev + 1);
 
             await logEvent('state_change', {
@@ -433,8 +416,7 @@ export function useBookingSchedule() {
         }
 
         if (scope === 'group') {
-          const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
-          if (error) throw error;
+          await updateBookingGroupState(booking.bulk_booking_id, bookingId, { state: newState });
           setRefreshGridTrigger((prev) => prev + 1);
 
           await logEvent('state_change', {
@@ -462,7 +444,8 @@ export function useBookingSchedule() {
         }
       } catch (err: any) {
         console.error('Quick action failed', err);
-        showToast('Error', 'Failed to update booking', 'error');
+        setRefreshGridTrigger((prev) => prev + 1);
+        showToast('Error', 'Could not confirm the update. Check the refreshed schedule.', 'error');
       }
     },
     [confirm, applyConfirmedPatch, showToast],
@@ -474,7 +457,8 @@ export function useBookingSchedule() {
         selectedDate={selectedDate}
         onDateChange={selectDate}
         onBookClick={handleBookClick}
-        bookOpening={bookOpening}
+        bookOpening={!scheduleReady && !scheduleFailed}
+        bookDisabled={!scheduleReady || !rooms.length}
         onSearchClick={() => {
           setInitialSearchFilter(null);
           setIsSearchOpen((prev) => !prev);
@@ -493,7 +477,9 @@ export function useBookingSchedule() {
     currentUser,
     setHeaderContent,
     handleBookClick,
-    bookOpening,
+    scheduleReady,
+    scheduleFailed,
+    rooms.length,
     statusCounts,
     handleFilterClick,
   ]);
@@ -527,6 +513,7 @@ export function useBookingSchedule() {
     courses,
     openingHours,
     scheduleReady,
+    scheduleFailed,
     initialBookingsPending,
     initialBookings,
     scheduleBookings,

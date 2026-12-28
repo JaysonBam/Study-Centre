@@ -145,6 +145,7 @@ function createBootstrapHandle(): ScheduleBootstrapHandle {
 
   const metaPromise = Promise.all([roomsPromise, coursesPromise, settingsResolved]).then(
     ([roomsRes, coursesRes, resolved]) => {
+      if (resolved.error) return { data: null, error: resolved.error };
       if (roomsRes.error) return { data: null, error: roomsRes.error };
       if (coursesRes.error) return { data: null, error: coursesRes.error };
       const rawRooms = (roomsRes.data ?? []) as Array<ScheduleRoom & { id: string | number }>;

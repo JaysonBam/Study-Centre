@@ -1,5 +1,5 @@
 import { searchBookingsForDate } from '@/api/bookings';
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
 import {
   IconButton,
@@ -68,8 +68,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     [scheduleBookings, dateStr, roomNameById],
   );
 
-  const seededBookingsRef = useRef(seededBookings);
-  seededBookingsRef.current = seededBookings;
+  const [searchFailed, setSearchFailed] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
@@ -80,17 +79,25 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     if (initialFilter) {
       setFilter(initialFilter);
     }
+  }, [isOpen, initialFilter]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     let cancelled = false;
-    const seeded = seededBookingsRef.current;
+    setSearchFailed(false);
+    const seeded = seededBookings;
     if (seeded.length > 0) {
       setBookings(seeded);
       setLoading(false);
     } else {
+      setBookings([]);
       setLoading(true);
     }
     void searchBookingsForDate(dateStr).then(({ data, error }) => {
       if (cancelled) return;
-      if (error) {
+      if (error || !data) {
+        setBookings([]);
+        setSearchFailed(true);
         console.error('Search error', error);
         showToast('Error', 'Failed to search bookings', 'error');
       } else {
@@ -101,7 +108,7 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, dateStr, initialFilter, showToast]);
+  }, [isOpen, dateStr, seededBookings, showToast]);
 
   const filteredBookings = bookings.filter((booking) => {
     if (currentTime) {
@@ -236,7 +243,9 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
       </Box>
 
       <Box sx={{ flex: 1, overflow: 'auto', p: 2 }}>
-        {loading ? (
+        {searchFailed ? (
+          <Typography role="alert">Search unavailable. Reopen search to retry.</Typography>
+        ) : loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress size={24} />
           </Box>

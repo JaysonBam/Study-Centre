@@ -127,8 +127,27 @@ export const getBookingHandover = (id: string | number) =>
       .single(),
   );
 
-export const updateBookingGroupState = (bulkBookingId: string, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId));
+export function confirmedGroup(
+  expected: { id: number | string }[],
+  actual: { id: number | string }[] | null,
+) {
+  if (!expected.length || !actual || actual.length !== expected.length) return false;
+  const ids = new Set(actual.map((row) => String(row.id)));
+  return ids.size === expected.length && expected.every((row) => ids.has(String(row.id)));
+}
+
+export async function updateBookingGroupState(
+  bulkBookingId: string,
+  bookingId: string,
+  updates: Record<string, unknown>,
+) {
+  const { data: group, error } = await getBookingGroup(bulkBookingId);
+  if (error) throw error;
+  if (!group?.some((row) => String(row.id) === bookingId)) throw new Error('Booking group changed.');
+  const result = await updateBookingGroup(bulkBookingId, updates);
+  if (result.error) throw result.error;
+  if (!confirmedGroup(group, result.data)) throw new Error('Could not confirm the entire group.');
+}
 
 export function subscribeToBookings(date: string, onChange: () => void, onSubscribed?: () => void) {
   const channel = supabase.channel(`bookings_realtime_${date}_${Date.now()}`);

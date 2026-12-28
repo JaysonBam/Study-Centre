@@ -1,7 +1,8 @@
+import { format } from 'date-fns';
 import { BookingGrid } from './BookingGrid';
 import { BookingPanel } from './BookingPanel';
 import { SearchPanel } from './SearchPanel';
-import { Snackbar, Alert } from '@mui/material';
+import { Snackbar, Alert, Button, CircularProgress } from '@mui/material';
 import { StyledPageContainer, StyledContentContainer, StyledGridContainer } from './styles';
 import { useBookingSchedule } from '../hooks/useBookingSchedule';
 
@@ -30,6 +31,7 @@ export function BookingsContent() {
     courses,
     openingHours,
     scheduleReady,
+    scheduleFailed,
     initialBookingsPending,
     initialBookings,
     scheduleBookings,
@@ -40,6 +42,14 @@ export function BookingsContent() {
     handleQuickAction,
     handleBookingUpdate,
   } = useBookingSchedule();
+  if (scheduleFailed)
+    return (
+      <Alert severity="error" action={<Button onClick={() => window.location.reload()}>Retry</Button>}>
+        Could not load the schedule settings, rooms or courses.
+      </Alert>
+    );
+  if (!scheduleReady || !openingHours) return <CircularProgress />;
+  if (!rooms.length) return <Alert severity="info">No rooms are available.</Alert>;
   return (
     <StyledPageContainer>
       <StyledContentContainer>
@@ -48,7 +58,7 @@ export function BookingsContent() {
             selectedDate={selectedDate}
             rooms={rooms}
             openingHours={openingHours}
-            scheduleReady={scheduleReady}
+            key={format(selectedDate, 'yyyy-MM-dd')}
             initialBookingsPending={initialBookingsPending}
             initialBookings={initialBookings}
             onCellClick={handleCellClick}
@@ -59,7 +69,6 @@ export function BookingsContent() {
             highlightedBookingId={highlightedBookingId}
             confirmedPatch={confirmedPatch}
             refreshTrigger={refreshGridTrigger}
-            showToast={showToast}
           />
         </StyledGridContainer>
         <SearchPanel

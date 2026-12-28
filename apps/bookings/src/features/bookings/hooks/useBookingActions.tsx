@@ -1,4 +1,5 @@
 import {
+  confirmedGroup,
   getBookingGroup,
   listConflictSlots,
   createBookings,
@@ -201,7 +202,11 @@ export function useBookingActions(
 
         if (extendError) throw extendError;
 
-        showToast('Extended Group', `Extended ${extendedCount ?? group.length} bookings`, 'success');
+        if (extendedCount !== group.length) {
+          onBookingUpdate?.();
+          throw new Error('Could not confirm the entire extension. Check the refreshed schedule.');
+        }
+        showToast('Extended Group', `Extended ${extendedCount} bookings`, 'success');
       } else {
         const end = addMinutes(parseISO(`${startDate}T${startClock}`), Number(duration));
         const updatePayload = {
@@ -217,7 +222,10 @@ export function useBookingActions(
           updatePayload,
         );
         if (error) throw error;
-        if (!updated?.length) throw new Error('No bookings were updated. Reopen the group and try again.');
+        if (!confirmedGroup(group, updated) || !updated) {
+          onBookingUpdate?.();
+          throw new Error('Could not confirm the entire group. Check the refreshed schedule.');
+        }
         showToast(
           'Updated Group',
           `Updated ${updated.length} bookings for ${displayBookingDate(startDate)}, ${startClock}–${format(end, 'HH:mm')}`,
@@ -547,18 +555,19 @@ export function useBookingActions(
             p_reclaim_now: reclaimNow,
           });
           if (extendError) throw extendError;
+          if (!newBookingId) {
+            onBookingUpdate?.();
+            throw new Error('Extension unconfirmed. Check the refreshed schedule.');
+          }
           // Omit unconfirmed reclaim candidate removals; background reconciliation syncs deleted rows.
-          const confirmedPatch: ConfirmedSchedulePatchInput | undefined =
-            newBookingId != null
-              ? {
-                  date: booking_day,
-                  previousDate,
-                  upsert: [
-                    buildConfirmedRow(prefill.booking.id, startStr, endStr, 'Ended'),
-                    buildConfirmedRow(newBookingId, endStr, extendedEndStr, 'Active'),
-                  ],
-                }
-              : undefined;
+          const confirmedPatch: ConfirmedSchedulePatchInput | undefined = {
+            date: booking_day,
+            previousDate,
+            upsert: [
+              buildConfirmedRow(prefill.booking.id, startStr, endStr, 'Ended'),
+              buildConfirmedRow(newBookingId, endStr, extendedEndStr, 'Active'),
+            ],
+          };
           onBookingUpdate?.(updatedStaffName, confirmedPatch);
           showToast('Extended', 'Booking extended (new session created)', 'success');
 
@@ -599,11 +608,15 @@ export function useBookingActions(
               p_reclaim_now: reclaimNow,
             });
             if (error) throw error;
+            if (savedId !== Number(prefill.booking.id)) {
+              onBookingUpdate?.();
+              throw new Error('Update unconfirmed. Check the refreshed schedule.');
+            }
             // Omit unconfirmed reclaim candidate removals; background reconciliation syncs deleted rows.
             confirmedPatch = {
               date: booking_day,
               previousDate,
-              upsert: [buildConfirmedRow(savedId ?? prefill.booking.id, startStr, endStr, state)],
+              upsert: [buildConfirmedRow(savedId, startStr, endStr, state)],
             };
           } else {
             const payload = {
@@ -669,7 +682,10 @@ export function useBookingActions(
           });
           if (error) throw error;
           // Omit unconfirmed reclaim candidate removals; background reconciliation syncs deleted rows.
-          if (savedId != null) {
+          if (!savedId) {
+            onBookingUpdate?.();
+            throw new Error('Booking unconfirmed. Check the refreshed schedule.');
+          } else {
             confirmedPatch = {
               date: booking_day,
               upsert: [buildConfirmedRow(savedId, startStr, endStr, state)],
@@ -713,8 +729,8 @@ export function useBookingActions(
           { state: 'Ended' },
         );
 
-        if (_autoEndError) {
-          showToast('Error', 'Failed to auto-end overlapping bookings', 'error');
+        if (_autoEndError || !Array.isArray(autoEndedBookings)) {
+          showToast('Booking saved', 'Earlier bookings could not be ended. Check the schedule.', 'error');
         } else if (autoEndedBookings && autoEndedBookings.length > 0) {
           const endedIds = autoEndedBookings.map((b) => String(b.id));
           onBookingUpdate?.(undefined, { date: booking_day, markEndedIds: endedIds });
@@ -878,7 +894,11 @@ export function useBookingActions(
 
   const handleDelete = async () => {
     if (!prefill?.booking?.id) return;
-    const isGroup = isBulkEdit && prefill.booking.bulk_booking_id;
+    const isGroup = prefill.booking.bulk_booking_id;
+    if (isGroup && !groupReady) {
+      setSaveError('Wait for the group to load or reopen this booking.');
+      return;
+    }
 
     let scope = 'single';
     if (isGroup) {
@@ -909,7 +929,14 @@ export function useBookingActions(
       if (scope === 'group') {
         const { data, error } = await deleteBookingGroup(prefill.booking.bulk_booking_id);
         if (error) throw error;
-        deletedIds = (data ?? []).map((row) => String(row.id));
+        if (!data || !confirmedGroup(bulkGroupBookings, data)) {
+          onBookingUpdate?.();
+          setSaveError(
+            'Could not confirm the entire group deletion. Check the refreshed schedule before retrying.',
+          );
+          return;
+        }
+        deletedIds = data.map((row) => String(row.id));
       } else {
         const { error } = await deleteBooking(prefill.booking.id);
         if (error) throw error;
