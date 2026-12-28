@@ -67,7 +67,7 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
           const { rows } = await asAccount(
             db,
             caller,
-            'select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as result',
+            'select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) as result',
             [
               body.p_booking_id,
               body.p_room_id,
@@ -80,6 +80,7 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
               body.p_student_numbers ?? null,
               body.p_borrowed_items ?? [],
               body.p_booked_by,
+              body.p_expected_student_numbers,
               body.p_reclaim_ids ?? null,
               body.p_reclaim_now ?? null,
             ],

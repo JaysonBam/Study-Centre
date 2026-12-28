@@ -487,6 +487,7 @@ export function useBookingActions(
         if (extensionMins > 0) {
           // Atomically end the existing booking and create the new active extension.
           const { error: extendError } = await extendBooking({
+            p_expected_student_numbers: prefill.booking.student_numbers ?? null,
             p_booking_id: Number(prefill.booking.id),
             p_room_id: basePayload.room_id,
             p_course_id: basePayload.course_id,

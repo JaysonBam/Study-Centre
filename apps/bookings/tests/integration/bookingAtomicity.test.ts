@@ -85,6 +85,26 @@ test('save_booking_with_reclaim rolls back all deletions if another workstation 
   ])
 })
 
+test('extension rejects a stale student list and allows an intentional edit after reopening', async () => {
+  const { rows: [original] } = await asUser(
+    "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'A', 'Active') returning id, student_numbers",
+  )
+  await asUser("update bookings set student_numbers = '22222222', booked_by = 'B' where id = $1", [original.id])
+  const extend = (expected: unknown) => asUser(
+    "select public.extend_booking($1,1,1,null,'2026-10-02','10:00','11:00','11:30','11111111','{}','A',$2)",
+    [original.id, expected],
+  )
+  await assert.rejects(extend(original.student_numbers), /Booking changed/)
+  assert.deepEqual((await db.query('select student_numbers, booked_by, state from bookings')).rows, [
+    { student_numbers: '22222222', booked_by: 'B', state: 'Active' },
+  ])
+  await extend('22222222')
+  assert.deepEqual((await db.query('select student_numbers, state from bookings order by start_time')).rows, [
+    { student_numbers: '11111111', state: 'Ended' },
+    { student_numbers: '11111111', state: 'Active' },
+  ])
+})
+
 test('extend_booking rolls back ending the original when the successor conflicts', async () => {
   const original = await asUser(
     "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'Original', 'Active') returning id",
@@ -94,7 +114,7 @@ test('extend_booking rolls back ending the original when the successor conflicts
   )
 
   await assert.rejects(
-    asUser('select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)', [
+    asUser('select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)', [
       original.rows[0].id,
       1,
       1,
@@ -106,6 +126,7 @@ test('extend_booking rolls back ending the original when the successor conflicts
       null,
       [],
       'Original',
+      null,
       null,
       null,
     ]),
@@ -226,8 +247,8 @@ test('expired users cannot invoke atomic booking RPCs', async () => {
     asAccount(
       db,
       accounts.expired,
-      'select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',
-      [1, 1, 1, null, '2026-10-02', '10:00:00', '11:00:00', '11:30:00', null, [], 'Expired', null, null],
+      'select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)',
+      [1, 1, 1, null, '2026-10-02', '10:00:00', '11:00:00', '11:30:00', null, [], 'Expired', null, null, null],
     ),
     /Access expired or inactive/,
   )
