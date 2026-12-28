@@ -254,7 +254,7 @@ test('failed group extension does not permanently end the original group booking
   // Simulate another workstation booking Room 2 after the client's pre-check conflict query runs,
   // right before the atomic group extension RPC executes.
   let conflictInjected = false
-  await page.route('**/rest/v1/rpc/extend_booking_group', async (route) => {
+  await page.route('**/rest/v1/rpc/change_booking_group', async (route) => {
     if (!conflictInjected) {
       conflictInjected = true
       await db.exec(`
@@ -689,8 +689,7 @@ test('empty group delete response keeps the edit open and never claims success',
            (2,1,'2026-10-02','10:00','11:00','Group lead','Active','group-delete');
   `)
   await prepareContext(context, accounts.user)
-  await page.route('**/rest/v1/bookings*', route => route.request().method() === 'DELETE'
-    ? route.fulfill({json:[]}) : route.fallback())
+  await page.route('**/rest/v1/rpc/change_booking_group', route => route.fulfill({json:[]}))
   await page.goto('/bookings')
   const edit = await openEditDialog(page, 'Group lead')
   await edit.getByRole('button', { name: 'Delete', exact: true }).click()
@@ -715,4 +714,24 @@ test('returning to Bookings reads room changes made between visits', async ({ pa
     await page.goBack()
     await expect(page.getByText(name, { exact: true })).toBeVisible()
   }
+})
+
+test('removing a member while delete confirmation is open preserves the rest of the group', async ({ page, context }) => {
+  await seedBookingsClock('10:30')
+  await db.exec(`
+    insert into rooms(name, max_people, min_people) values ('Room 2', 8, 1);
+    insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state, bulk_booking_id)
+    values (1,1,'2026-10-02','10:00','11:00','Group lead','Active','group-delete'),
+           (2,1,'2026-10-02','10:00','11:00','Group lead','Active','group-delete');
+  `)
+  await prepareContext(context, accounts.user)
+  await page.goto('/bookings')
+  const edit = await openEditDialog(page, 'Group lead')
+  await edit.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.getByText(/bulk group \(2 bookings\)/)).toBeVisible()
+  await db.exec('delete from bookings where room_id=2')
+  await page.getByRole('button', { name: 'Delete Entire Group' }).click()
+  await expect(page.getByText(/Booking group changed/)).toBeVisible()
+  await expect(edit).toBeVisible()
+  expect((await db.query('select room_id from bookings')).rows).toEqual([{room_id: 1}])
 })

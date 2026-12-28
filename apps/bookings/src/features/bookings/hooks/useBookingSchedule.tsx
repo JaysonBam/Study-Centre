@@ -1,6 +1,7 @@
 import {
   getBooking,
   getBookingHandover,
+  getBookingGroup,
   listAvailabilityBookings,
   deleteBooking,
   updateBooking,
@@ -301,6 +302,12 @@ export function useBookingSchedule() {
         }
 
         let scope = 'single';
+        const group = booking.bulk_booking_id ? await getBookingGroup(booking.bulk_booking_id) : null;
+        if (
+          booking.bulk_booking_id &&
+          (group?.error || !group?.data?.some((row) => String(row.id) === bookingId))
+        )
+          throw new Error('Booking group changed.');
         if (booking.bulk_booking_id) {
           // Bulk bookings require explicit scope selection.
           const result = await confirm({
@@ -401,7 +408,7 @@ export function useBookingSchedule() {
             }
           } else {
             // Group end only updates state, not individual timings.
-            await updateBookingGroupState(booking.bulk_booking_id, bookingId, { state: newState });
+            await updateBookingGroupState(booking.bulk_booking_id, group?.data ?? [], { state: newState });
             setRefreshGridTrigger((prev) => prev + 1);
 
             await logEvent('state_change', {
@@ -416,7 +423,7 @@ export function useBookingSchedule() {
         }
 
         if (scope === 'group') {
-          await updateBookingGroupState(booking.bulk_booking_id, bookingId, { state: newState });
+          await updateBookingGroupState(booking.bulk_booking_id, group?.data ?? [], { state: newState });
           setRefreshGridTrigger((prev) => prev + 1);
 
           await logEvent('state_change', {

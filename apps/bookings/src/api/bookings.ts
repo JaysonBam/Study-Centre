@@ -37,8 +37,20 @@ export async function createBookings(records: Record<string, unknown> | Record<s
   return result;
 }
 
-export const updateBookingGroup = (bulkBookingId: string, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId).select('id'));
+export const changeBookingGroup = (
+  groupId: string,
+  expected: { id: string | number }[],
+  action: 'update' | 'extend' | 'delete',
+  changes: Record<string, unknown> = {},
+) =>
+  apiResult(
+    supabase.rpc('change_booking_group', {
+      p_group: groupId,
+      p_expected: expected,
+      p_action: action,
+      p_changes: changes,
+    }),
+  );
 
 export const findEarlierBookings = (startTime: string, bookingDay: string, roomId: string | number) =>
   apiResult(
@@ -87,12 +99,6 @@ export const saveBookingWithReclaim = (parameters: Record<string, unknown>) =>
 export const extendBooking = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('extend_booking', parameters));
 
-export const extendBookingGroup = (parameters: Record<string, unknown>) =>
-  apiResult(supabase.rpc('extend_booking_group', parameters));
-
-export const deleteBookingGroup = (bulkBookingId: string) =>
-  apiResult(supabase.from('bookings').delete().eq('bulk_booking_id', bulkBookingId).select('id'));
-
 export const searchBookingsForDate = (bookingDay: string) =>
   apiResult(
     supabase
@@ -131,20 +137,17 @@ export function confirmedGroup(
   expected: { id: number | string }[],
   actual: { id: number | string }[] | null,
 ) {
-  if (!expected.length || !actual || actual.length !== expected.length) return false;
+  if (!expected.length || !Array.isArray(actual) || actual.length !== expected.length) return false;
   const ids = new Set(actual.map((row) => String(row.id)));
   return ids.size === expected.length && expected.every((row) => ids.has(String(row.id)));
 }
 
 export async function updateBookingGroupState(
   bulkBookingId: string,
-  bookingId: string,
+  group: { id: string | number }[],
   updates: Record<string, unknown>,
 ) {
-  const { data: group, error } = await getBookingGroup(bulkBookingId);
-  if (error) throw error;
-  if (!group?.some((row) => String(row.id) === bookingId)) throw new Error('Booking group changed.');
-  const result = await updateBookingGroup(bulkBookingId, updates);
+  const result = await changeBookingGroup(bulkBookingId, group, 'update', updates);
   if (result.error) throw result.error;
   if (!confirmedGroup(group, result.data)) throw new Error('Could not confirm the entire group.');
 }

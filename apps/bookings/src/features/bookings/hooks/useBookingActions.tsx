@@ -1,16 +1,13 @@
 import {
   confirmedGroup,
-  getBookingGroup,
+  changeBookingGroup,
   listConflictSlots,
   createBookings,
-  updateBookingGroup,
   endEarlierBookings,
   deleteBooking,
   updateBooking,
-  deleteBookingGroup,
   saveBookingWithReclaim,
   extendBooking,
-  extendBookingGroup,
 } from '@/api/bookings';
 import { useMemo } from 'react';
 import { format, parseISO, addMinutes, eachDayOfInterval, differenceInMinutes, isSameDay } from 'date-fns';
@@ -107,8 +104,7 @@ export function useBookingActions(
     try {
       const extensionMins = selectedExtension ? parseInt(selectedExtension, 10) : 0;
 
-      const { data: group, error: groupError } = await getBookingGroup(prefill.booking.bulk_booking_id);
-      if (groupError) throw groupError;
+      const group = bulkGroupBookings;
       if (!group?.length) throw new Error('This group no longer exists. Reopen the booking.');
       const { data: targetBookings, error: targetError } = await listConflictSlots(startDate);
       if (targetError) throw targetError;
@@ -189,24 +185,28 @@ export function useBookingActions(
 
         const newClumpId = crypto.randomUUID();
 
-        const { data: extendedCount, error: extendError } = await extendBookingGroup({
-          p_bulk_booking_id: prefill.booking.bulk_booking_id,
-          p_new_bulk_booking_id: newClumpId,
-          p_end_time: format(end, 'HH:mm:ss'),
-          p_extended_end_time: format(extendedEnd, 'HH:mm:ss'),
-          p_booked_by: staffName,
-          p_course_id: basePayload.course_id,
-          p_course_name: basePayload.course_name,
-          p_student_numbers: basePayload.student_numbers ?? null,
-        });
+        const { data: extended, error: extendError } = await changeBookingGroup(
+          prefill.booking.bulk_booking_id,
+          group,
+          'extend',
+          {
+            p_new_bulk_booking_id: newClumpId,
+            p_end_time: format(end, 'HH:mm:ss'),
+            p_extended_end_time: format(extendedEnd, 'HH:mm:ss'),
+            p_booked_by: staffName,
+            p_course_id: basePayload.course_id,
+            p_course_name: basePayload.course_name,
+            p_student_numbers: basePayload.student_numbers ?? null,
+          },
+        );
 
         if (extendError) throw extendError;
 
-        if (extendedCount !== group.length) {
+        if (!confirmedGroup(group, extended)) {
           onBookingUpdate?.();
           throw new Error('Could not confirm the entire extension. Check the refreshed schedule.');
         }
-        showToast('Extended Group', `Extended ${extendedCount} bookings`, 'success');
+        showToast('Extended Group', `Extended ${group.length} bookings`, 'success');
       } else {
         const end = addMinutes(parseISO(`${startDate}T${startClock}`), Number(duration));
         const updatePayload = {
@@ -217,8 +217,10 @@ export function useBookingActions(
           state,
         };
 
-        const { data: updated, error } = await updateBookingGroup(
+        const { data: updated, error } = await changeBookingGroup(
           prefill.booking.bulk_booking_id,
+          group,
+          'update',
           updatePayload,
         );
         if (error) throw error;
@@ -927,7 +929,11 @@ export function useBookingActions(
     try {
       let deletedIds: string[] = [];
       if (scope === 'group') {
-        const { data, error } = await deleteBookingGroup(prefill.booking.bulk_booking_id);
+        const { data, error } = await changeBookingGroup(
+          prefill.booking.bulk_booking_id,
+          bulkGroupBookings,
+          'delete',
+        );
         if (error) throw error;
         if (!data || !confirmedGroup(bulkGroupBookings, data)) {
           onBookingUpdate?.();

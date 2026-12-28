@@ -192,11 +192,14 @@ export function useBookingDraft({
     if (prefill?.booking?.bulk_booking_id) {
       getBookingGroup(prefill.booking.bulk_booking_id).then(({ data, error }) => {
         if (cancelled) return;
-        if (error || !data?.length) {
+        if (error || !data?.some((row) => String(row.id) === String(prefill.booking.id))) {
           setSaveError('Could not load the bulk group. Reopen the booking to try again.');
           return;
         }
-        setBulkGroupBookings(data);
+        // Keep the original values from the form if the selected row changed during loading.
+        setBulkGroupBookings(
+          data.map((row) => (String(row.id) === String(prefill.booking.id) ? prefill.booking : row)),
+        );
         setGroupReady(true);
       });
     }

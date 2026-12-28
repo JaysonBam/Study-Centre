@@ -285,3 +285,36 @@ test('expired users cannot invoke atomic booking RPCs', async () => {
     /Access expired or inactive/,
   )
 })
+
+test('group writes check the whole displayed group before changing any member', async () => {
+  await db.exec(`
+    insert into rooms(name,max_people,min_people) values ('Room 2',8,1);
+    insert into bookings(room_id,booking_day,start_time,end_time,booked_by,state,bulk_booking_id)
+    values (1,'2026-10-02','10:00','11:00','A','Reserved','g'),
+           (2,'2026-10-02','10:00','11:00','A','Reserved','g');
+  `)
+  const snapshot = async () => (await asUser("select jsonb_agg(b order by id desc) as rows from bookings b where bulk_booking_id='g'")).rows[0].rows
+  const change = (expected: unknown, action: string, changes: object = {}) =>
+    asUser("select public.change_booking_group('g',$1,$2,$3) as result", [JSON.stringify(expected), action, JSON.stringify(changes)])
+  const original = await snapshot()
+  await db.exec("update bookings set booked_by='B' where room_id=2")
+  await assert.rejects(change(original, 'update', { state: 'Active' }), /Booking group changed/)
+  await db.exec("delete from bookings where room_id=2")
+  for (const action of ['delete', 'update', 'extend']) {
+    await assert.rejects(change(original, action, { state: 'Active' }), /Booking group changed/)
+  }
+  const remaining = await snapshot()
+  assert.equal(remaining.length, 1)
+  assert.equal(remaining[0].state, 'Reserved')
+  await change(remaining, 'update', { state: 'Active' })
+  const active = await snapshot()
+  assert.equal(active[0].booked_by, 'A')
+  assert.equal(active[0].state, 'Active')
+  await change(active, 'extend', {
+    p_new_bulk_booking_id: 'successor', p_end_time: '11:00', p_extended_end_time: '11:30', p_booked_by: 'A',
+  })
+  await change(await snapshot(), 'delete')
+  assert.deepEqual((await db.query('select bulk_booking_id, state from bookings')).rows, [
+    { bulk_booking_id: 'successor', state: 'Active' },
+  ])
+})
