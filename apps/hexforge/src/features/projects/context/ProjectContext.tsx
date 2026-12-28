@@ -21,6 +21,7 @@ import {
   transitionPartRecord,
   updatePartRecord,
 } from '@/api/parts';
+import { deleteWithThumbnails } from '@/api/deleteWithThumbnails';
 import { removePartThumbnail, removeProjectPartThumbnails } from '@/api/storage';
 import type { MutationResult } from '@/api/types';
 import { normalizePartVerification } from '@/shared/model/partVerification';
@@ -1004,22 +1005,21 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     discardQueuedUpdatesForProject(id);
     pendingReconcilesRef.current.delete(id);
 
-    const thumbnailCleanup = removeProjectPartThumbnails(project.parts).catch((error) => {
-      console.error('Failed to remove project thumbnails:', error);
-    });
-
     applyProjectState((prev) => prev.filter((p) => p.id !== id), id);
-    const deleted = await trackMutation('Delete project', () => deleteProjectRecord(id), {
-      projectId: id,
-      onRollback: () => {
-        applyProjectState(
-          (prev) => (prev.some((existing) => existing.id === id) ? prev : [...prev, project]),
-          id,
-        );
+    return trackMutation(
+      'Delete project',
+      () =>
+        deleteWithThumbnails(id, deleteProjectRecord(id), () => removeProjectPartThumbnails(project.parts)),
+      {
+        projectId: id,
+        onRollback: () => {
+          applyProjectState(
+            (prev) => (prev.some((existing) => existing.id === id) ? prev : [...prev, project]),
+            id,
+          );
+        },
       },
-    });
-    await thumbnailCleanup;
-    return deleted;
+    );
   };
 
   const addPart = (projectId: string) => {
@@ -1101,14 +1101,6 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const removedIndex = existingProject?.parts.findIndex((p) => p.id === partId) ?? -1;
     const removedPart = removedIndex >= 0 ? existingProject?.parts[removedIndex] : undefined;
 
-    (async () => {
-      try {
-        if (removedPart?.imageUrl) await removePartThumbnail(removedPart.imageUrl);
-      } catch (e) {
-        console.error('Failed to remove part thumbnail:', e);
-      }
-    })();
-
     applyProjectState(
       (prev) =>
         prev.map((p) => {
@@ -1118,23 +1110,30 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
       projectId,
     );
 
-    void trackMutation('Delete part', () => deletePartRecord(partId), {
-      projectId,
-      onRollback: () => {
-        if (!removedPart) return;
-        applyProjectState(
-          (prev) =>
-            prev.map((p) => {
-              if (p.id !== projectId || p.parts.some((part) => part.id === partId)) return p;
-              const nextParts = [...p.parts];
-              const insertAt = Math.min(Math.max(removedIndex, 0), nextParts.length);
-              nextParts.splice(insertAt, 0, removedPart);
-              return { ...p, parts: nextParts };
-            }),
-          projectId,
-        );
+    void trackMutation(
+      'Delete part',
+      () =>
+        deleteWithThumbnails(partId, deletePartRecord(partId), () =>
+          removedPart?.imageUrl ? removePartThumbnail(removedPart.imageUrl) : undefined,
+        ),
+      {
+        projectId,
+        onRollback: () => {
+          if (!removedPart) return;
+          applyProjectState(
+            (prev) =>
+              prev.map((p) => {
+                if (p.id !== projectId || p.parts.some((part) => part.id === partId)) return p;
+                const nextParts = [...p.parts];
+                const insertAt = Math.min(Math.max(removedIndex, 0), nextParts.length);
+                nextParts.splice(insertAt, 0, removedPart);
+                return { ...p, parts: nextParts };
+              }),
+            projectId,
+          );
+        },
       },
-    });
+    );
   };
 
   const addExtractedParts = async (projectId: string, extractedParts: Partial<Part>[]) => {

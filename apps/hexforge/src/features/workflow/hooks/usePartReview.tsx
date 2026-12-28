@@ -6,11 +6,11 @@ import { useFeedback } from '@/shared/context/FeedbackProvider';
 import { uploadThumbnailFromBlobUrl } from '@/api/thumbnailUploads';
 import { isPartVerifiedForReview } from '@/shared/model/partVerification';
 import { analyzeProjectFiles } from '@/features/local-files/actions/projectFileImport';
-import { type CheckpointReviewProps, hasDraggedFiles } from '../model/partReviewModel';
+import { type CheckpointReviewProps, hasDraggedFiles, reviewServiceCosts } from '../model/partReviewModel';
 
 export function usePartReview(props: CheckpointReviewProps) {
   const { project, onAdvanceFromLockedReview, onRevertToReview } = props;
-  const { transitionProjectState, addExtractedParts, addPart } = useProjects();
+  const { transitionProjectState, addExtractedParts, addPart, updatePart } = useProjects();
 
   const { getFilamentPrice, providedFilamentPricePerGram } = useSettings();
 
@@ -131,6 +131,10 @@ export function usePartReview(props: CheckpointReviewProps) {
     }
 
     setAdvancing(true);
+    for (const part of project.parts) {
+      const { costs, changed } = reviewServiceCosts(part, getFilamentPrice, providedFilamentPricePerGram);
+      if (changed) updatePart(project.id, part.id, costs);
+    }
     const transition = transitionProjectState({
       projectId: project.id,
       action: 'COMPLETE_REVIEW',

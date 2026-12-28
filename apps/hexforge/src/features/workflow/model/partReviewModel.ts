@@ -58,6 +58,23 @@ export const calculatePartServiceCosts = (
   };
 };
 
+// Render with current rates. Persist differences only on an explicit review action.
+export const reviewServiceCosts = (
+  part: Parameters<typeof calculatePartServiceCosts>[0] &
+    Pick<Part, 'primaryServiceCost' | 'secondaryServiceCost'>,
+  getFilamentPrice: (material: string) => number,
+  providedFilamentPricePerGram: number,
+) => {
+  const costs = calculatePartServiceCosts(part, getFilamentPrice, providedFilamentPricePerGram);
+  return {
+    costs,
+    total: costs.primaryServiceCost + costs.secondaryServiceCost,
+    changed:
+      costs.primaryServiceCost !== part.primaryServiceCost ||
+      costs.secondaryServiceCost !== (part.secondaryServiceCost ?? 0),
+  };
+};
+
 export const hasDraggedFiles = (event: DragEvent) => {
   return Boolean(event.dataTransfer && Array.from(event.dataTransfer.types).includes('Files'));
 };

@@ -50,23 +50,6 @@ test('Gmail proxy rejects arbitrary hosts, paths, methods, parameters, and overs
   assert.equal(classifyGmailProxyRequest('/messages?maxResults=100&q=x&access_token=secret', 'GET'), null);
   assert.equal(classifyGmailProxyRequest(`/messages?maxResults=100&q=${'x'.repeat(1501)}`, 'GET'), null);
   assert.equal(classifyGmailProxyRequest('/messages/a/attachments/../../profile', 'GET'), null);
-  assert.equal(classifyGmailProxyRequest('/threads/batch', 'GET'), null);
-  assert.equal(classifyGmailProxyRequest('/threads/batch?format=full', 'POST'), null);
-});
-
-test('Gmail batch thread request parser enforces id syntax, bounds, and deduplication', () => {
-  assert.deepEqual(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['thread_1', 'thread-2', 'thread_1'] })), [
-    'thread_1',
-    'thread-2',
-  ]);
-  assert.equal(parseGmailThreadBatchRequest('not-json'), null);
-  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: [] })), null);
-  assert.equal(
-    parseGmailThreadBatchRequest(JSON.stringify({ ids: Array.from({ length: 26 }, (_, i) => `t-${i}`) })),
-    null,
-  );
-  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['../profile'] })), null);
-  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['thread_1'], extra: true })), null);
 });
 
 test('Spam inclusion accepts one boolean only on thread listing and retains old request support', () => {
@@ -163,4 +146,72 @@ test('credential encryption authenticates the owning user and supports key versi
   } finally {
     (globalThis as { Deno?: unknown }).Deno = previousDeno;
   }
+});
+
+test('Gmail batch accepts only the canonical POST route', () => {
+  assert.equal(classifyGmailProxyRequest('/threads/batch', 'POST')?.path, '/threads/batch');
+  assert.equal(classifyGmailProxyRequest('/x/../threads/batch', 'POST'), null);
+  assert.equal(classifyGmailProxyRequest('/threads/%2e%2e/threads/batch', 'POST'), null);
+  assert.equal(classifyGmailProxyRequest('/threads/batch', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/threads/batch?format=full', 'POST'), null);
+});
+
+test('Gmail batch thread request parser enforces id syntax, bounds, and deduplication', () => {
+  assert.deepEqual(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['thread_1', 'thread-2', 'thread_1'] })), [
+    'thread_1',
+    'thread-2',
+  ]);
+  assert.equal(parseGmailThreadBatchRequest('not-json'), null);
+  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: [] })), null);
+  assert.equal(
+    parseGmailThreadBatchRequest(JSON.stringify({ ids: Array.from({ length: 26 }, (_, i) => `t-${i}`) })),
+    null,
+  );
+  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['../profile'] })), null);
+  assert.equal(parseGmailThreadBatchRequest(JSON.stringify({ ids: ['thread_1'], extra: true })), null);
+});
+
+test('batch reads charge each distinct thread and stop before fetching a denied thread', async (t) => {
+  const runtime = globalThis as { Deno?: unknown };
+  const previous = runtime.Deno;
+  let serve!: (request: Request) => Promise<Response>;
+  runtime.Deno = {
+    env: { get: (key: string) => ({
+      SUPABASE_URL: 'https://fixture.invalid',
+      SUPABASE_ANON_KEY: 'fixture',
+      SUPABASE_SERVICE_ROLE_KEY: 'fixture',
+      GMAIL_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+      GMAIL_TOKEN_ENCRYPTION_KEY_VERSION: '2',
+    } as Record<string, string>)[key] },
+    serve: (handler: typeof serve) => { serve = handler; },
+  };
+  t.after(() => { runtime.Deno = previous; });
+  const { encryptSecret } = await import('../../../../services/printing/supabase/functions/_shared/security.ts');
+  const token = await encryptSecret('fixture', 'u:google-access-token');
+  const user = { id: 'u', email: 'staff@example.invalid' };
+  const reads: string[] = [];
+  let charges = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === '/auth/v1/user') return Response.json(user);
+    if (path === '/rest/v1/profiles') return Response.json([user]);
+    if (path.endsWith('/consume_gmail_operation')) return Response.json(++charges <= 1);
+    if (path.endsWith('/gmail_oauth_credentials')) return Response.json([{
+      user_id: user.id, access_token_ciphertext: token.ciphertext, access_token_iv: token.iv,
+      access_token_key_version: token.keyVersion, access_token_expires_at: '2099-01-01T00:00:00Z',
+    }]);
+    if (path.startsWith('/gmail/v1/users/me/threads/')) {
+      reads.push(path);
+      return Response.json({});
+    }
+    throw new Error('Unexpected fixture request ' + path);
+  });
+  await import('../../../../services/printing/supabase/functions/gmail-proxy/index.ts');
+  const response = await serve(new Request('https://fixture.invalid/?path=/threads/batch', {
+    method: 'POST', headers: { Authorization: 'Bearer fixture' },
+    body: JSON.stringify({ ids: ['a', 'a', 'b'] }),
+  }));
+  assert.equal(response.status, 429);
+  assert.equal(charges, 2);
+  assert.deepEqual(reads, ['/gmail/v1/users/me/threads/a']);
 });

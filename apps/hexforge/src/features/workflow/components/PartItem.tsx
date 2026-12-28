@@ -15,11 +15,14 @@ import {
   FILAMENT_SOURCE_VALUES,
   filamentSourceLabel,
   getPartFilamentSource,
-  isProvidedFilamentSource,
 } from '@/features/settings/model/filamentSource.ts';
 import { sourceFileName } from '@/features/local-files/model/sourceFileLink';
 import { copyPartThumbnail } from '@/api/thumbnailUploads';
-import { calculatePartServiceCosts, COST_AFFECTING_PART_FIELDS } from '../model/partReviewModel';
+import {
+  reviewServiceCosts,
+  calculatePartServiceCosts,
+  COST_AFFECTING_PART_FIELDS,
+} from '../model/partReviewModel';
 
 interface PartItemProps {
   part: Part;
@@ -45,16 +48,11 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
     part.secondaryOwnFilament,
   );
 
-  // Local Service Costs for Headers
-  const primaryEffectiveWeight = part.primaryEstimatedWeight || 0;
-  const primaryServiceCostLocal = isProvidedFilamentSource(primaryFilamentSource)
-    ? primaryEffectiveWeight * providedFilamentPricePerGram
-    : primaryEffectiveWeight * getFilamentPrice(part.primaryMaterial);
-
-  const secondaryEffectiveWeight = part.secondaryEstimatedWeight || 0;
-  const secondaryServiceCostLocal = isProvidedFilamentSource(secondaryFilamentSource)
-    ? secondaryEffectiveWeight * providedFilamentPricePerGram
-    : secondaryEffectiveWeight * getFilamentPrice(part.secondaryMaterial || '');
+  const {
+    costs,
+    total: totalServiceCost,
+    changed,
+  } = reviewServiceCosts(part, getFilamentPrice, providedFilamentPricePerGram);
 
   const handleChange = (field: keyof Part, value: unknown) => {
     const updates: Partial<Part> = { [field]: value };
@@ -68,8 +66,6 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
     updatePart(projectId, part.id, updates);
   };
 
-  const totalServiceCost = (part.primaryServiceCost || 0) + (part.secondaryServiceCost || 0);
-
   const handleVerifyPart = async () => {
     if (pendingAction) return;
     const technician = await requestStaffName('verifying this part');
@@ -77,6 +73,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
 
     setVerificationError('');
     setPendingAction('verify');
+    if (changed) updatePart(projectId, part.id, costs);
     const result = await transitionPartStatus({
       projectId,
       partId: part.id,
@@ -134,6 +131,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
       for (let index = 0; index < count; index += 1) {
         copies.push({
           ...part,
+          ...costs,
           imageUrl: part.imageUrl ? await copyPartThumbnail(part.imageUrl) : undefined,
           printStatus: isVerifiedForReview ? 'VERIFIED' : 'DRAFT',
           checkedBy: isVerifiedForReview ? part.checkedBy : undefined,
@@ -314,7 +312,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
                   className="forge-badge forge-badge-blue px-3 py-1 text-xs"
                   title="Service Cost for this Material"
                 >
-                  R {primaryServiceCostLocal.toFixed(2)}
+                  R {costs.primaryServiceCost.toFixed(2)}
                 </div>
               </div>
 
@@ -407,7 +405,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
                     className="forge-badge forge-badge-pink px-3 py-1 text-xs"
                     title="Service Cost for this Material"
                   >
-                    R {secondaryServiceCostLocal.toFixed(2)}
+                    R {costs.secondaryServiceCost.toFixed(2)}
                   </div>
                 </div>
 

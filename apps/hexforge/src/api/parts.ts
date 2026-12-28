@@ -10,7 +10,8 @@ export const createPartRecords = (parts: Array<Part & { projectId: string }>) =>
 export const updatePartRecord = (partId: string, updates: Partial<Part>) =>
   supabase.from('parts').update(updates).eq('id', partId);
 
-export const deletePartRecord = (partId: string) => supabase.from('parts').delete().eq('id', partId);
+export const deletePartRecord = (partId: string) =>
+  supabase.from('parts').delete().eq('id', partId).select('id').single();
 
 export const transitionPartRecord = (args: {
   projectId: string;

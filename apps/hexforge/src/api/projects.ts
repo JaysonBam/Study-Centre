@@ -254,8 +254,9 @@ export const updateProjectRecord = async (projectId: string, updates: Partial<Pr
 };
 
 export const deleteProjectRecord = async (projectId: string) => {
-  const result = await supabase.from('projects').delete().eq('id', projectId);
-  if (!result.error) notifyGmailInboxChange({ type: 'project', projectId, deleted: true });
+  const result = await supabase.from('projects').delete().eq('id', projectId).select('id').single();
+  if (!result.error && result.data?.id === projectId)
+    notifyGmailInboxChange({ type: 'project', projectId, deleted: true });
   return result;
 };
 

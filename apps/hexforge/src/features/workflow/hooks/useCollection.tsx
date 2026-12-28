@@ -4,7 +4,7 @@ import { useSettings } from '@/features/settings/context/SettingsContext';
 import { useStaffActionName } from '@/features/auth/hooks/useStaffActionName';
 import { useState } from 'react';
 import { useFeedback } from '@/shared/context/FeedbackProvider';
-import { getStudentEmail, isCollectionBlocked } from '@/features/workflow/model/operations';
+import { collectParts, getStudentEmail, isCollectionBlocked } from '@/features/workflow/model/operations';
 import { createGmailDraft, GmailAuthError, requestGmailDraftAccess } from '@/api/gmail/client';
 import { renderEmailTemplate } from '@/features/gmail/model/emailTemplates';
 import { buildProjectQuoteAttachment } from '@/features/reports/lib/projectQuoteAttachment';
@@ -142,31 +142,32 @@ export function useCollection(props: {
       return;
     }
 
-    const staffName = await requestStaffName('collecting these parts');
-    if (!staffName) return;
-
     const uncollectedParts = printableCollectionParts.filter((part) => part.printStatus !== 'COLLECTED');
     if (uncollectedParts.length === 0) return;
 
     setCollectionAction('all');
     try {
-      const technician = staffName.trim();
-      const results = await Promise.all(
-        uncollectedParts.map((part) =>
-          transitionPartStatus({
-            projectId: project.id,
-            partId: part.id,
-            action: 'COLLECT_PART',
-            technicianName: technician,
-          }),
-        ),
+      const staffName = await requestStaffName('collecting these parts');
+      if (!staffName) return;
+      const { confirmed: collectedCount, failures } = await collectParts(uncollectedParts, (partId) =>
+        transitionPartStatus({
+          projectId: project.id,
+          partId,
+          action: 'COLLECT_PART',
+          technicianName: staffName.trim(),
+        }),
       );
-      const failed = results.find((result) => !result.ok);
-      if (failed) {
-        await showMessage({ title: 'Collection stopped', messages: failed.errors, tone: 'error' });
+      if (failures.length) {
+        await showMessage({
+          title: 'Collection incomplete',
+          messages: [
+            `${collectedCount} of ${uncollectedParts.length} confirmed. Check these parts before retrying:`,
+            ...failures,
+          ],
+          tone: 'error',
+        });
         return;
       }
-      const collectedCount = results.length;
       notify({
         title: 'Collection complete',
         message: `${collectedCount} ${collectedCount === 1 ? 'part was' : 'parts were'} marked collected.`,
