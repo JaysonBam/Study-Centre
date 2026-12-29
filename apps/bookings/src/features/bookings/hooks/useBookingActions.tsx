@@ -942,7 +942,7 @@ export function useBookingActions(
           );
           return;
         }
-        deletedIds = data.map((row) => String(row.id));
+        deletedIds = data.map((row: { id: string | number }) => String(row.id));
       } else {
         const { error } = await deleteBooking(prefill.booking.id);
         if (error) throw error;
