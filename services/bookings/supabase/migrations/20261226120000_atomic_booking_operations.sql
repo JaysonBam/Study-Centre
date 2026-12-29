@@ -100,7 +100,7 @@ create or replace function public.extend_booking(
   p_student_numbers text,
   p_borrowed_items text[],
   p_booked_by text,
-  p_expected_student_numbers text,
+  p_expected jsonb,
   p_reclaim_ids integer[] default null,
   p_reclaim_now timestamp default null
 )
@@ -147,7 +147,7 @@ begin
       booked_by = p_booked_by,
       state = 'Ended'
   where id = p_booking_id
-    and student_numbers is not distinct from p_expected_student_numbers;
+    and to_jsonb(bookings) = p_expected;
 
   if not found then
     raise exception 'Booking changed or no longer exists. Reopen it before extending.' using errcode = 'P0002';
@@ -167,10 +167,10 @@ begin
 end;
 $$;
 revoke all on function public.extend_booking(
-  integer, integer, integer, text, date, time, time, time, text, text[], text, text, integer[], timestamp
+  integer, integer, integer, text, date, time, time, time, text, text[], text, jsonb, integer[], timestamp
 ) from public;
 grant execute on function public.extend_booking(
-  integer, integer, integer, text, date, time, time, time, text, text[], text, text, integer[], timestamp
+  integer, integer, integer, text, date, time, time, time, text, text[], text, jsonb, integer[], timestamp
 ) to authenticated;
 
 create or replace function public.extend_booking_group(

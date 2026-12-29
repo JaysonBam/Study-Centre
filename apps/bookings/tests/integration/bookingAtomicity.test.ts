@@ -85,20 +85,21 @@ test('save_booking_with_reclaim rolls back all deletions if another workstation 
   ])
 })
 
-test('extension rejects a stale student list and allows an intentional edit after reopening', async () => {
+test('extension rejects a stale booking and allows an intentional edit after reopening', async () => {
   const { rows: [original] } = await asUser(
-    "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'A', 'Active') returning id, student_numbers",
+    "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'A', 'Active') returning id, to_jsonb(bookings) as snapshot",
   )
-  await asUser("update bookings set student_numbers = '22222222', booked_by = 'B' where id = $1", [original.id])
   const extend = (expected: unknown) => asUser(
     "select public.extend_booking($1,1,1,null,'2026-10-02','10:00','11:00','11:30','11111111','{}','A',$2)",
-    [original.id, expected],
+    [original.id, JSON.stringify(expected)],
   )
-  await assert.rejects(extend(original.student_numbers), /Booking changed/)
-  assert.deepEqual((await db.query('select student_numbers, booked_by, state from bookings')).rows, [
-    { student_numbers: '22222222', booked_by: 'B', state: 'Active' },
-  ])
-  await extend('22222222')
+  const change = (fields: string) => asUser('update bookings set ' + fields + ' where id = $1 returning id, to_jsonb(bookings) as snapshot', [original.id])
+  const { rows: [borrowed] } = await change("borrowed_items = array['Marker'], booked_by = 'B'")
+  await assert.rejects(extend(original.snapshot), /Booking changed/)
+  assert.deepEqual((await asUser('select id, to_jsonb(bookings) as snapshot from bookings')).rows, [borrowed])
+  const { rows: [reopened] } = await change("student_numbers = '22222222'")
+  await assert.rejects(extend(borrowed.snapshot), /Booking changed/)
+  await extend(reopened.snapshot)
   assert.deepEqual((await db.query('select student_numbers, state from bookings order by start_time')).rows, [
     { student_numbers: '11111111', state: 'Ended' },
     { student_numbers: '11111111', state: 'Active' },
@@ -107,7 +108,7 @@ test('extension rejects a stale student list and allows an intentional edit afte
 
 test('extend_booking rolls back ending the original when the successor conflicts', async () => {
   const original = await asUser(
-    "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'Original', 'Active') returning id",
+    "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'Original', 'Active') returning id, to_jsonb(bookings) as snapshot",
   )
   await asUser(
     "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '11:00', '12:00', 'Blocker', 'Reserved')",
@@ -126,7 +127,7 @@ test('extend_booking rolls back ending the original when the successor conflicts
       null,
       [],
       'Original',
-      null,
+      JSON.stringify(original.rows[0].snapshot),
       null,
       null,
     ]),

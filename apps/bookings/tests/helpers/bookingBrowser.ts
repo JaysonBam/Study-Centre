@@ -80,7 +80,7 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
               body.p_student_numbers ?? null,
               body.p_borrowed_items ?? [],
               body.p_booked_by,
-              body.p_expected_student_numbers,
+              JSON.stringify(body.p_expected),
               body.p_reclaim_ids ?? null,
               body.p_reclaim_now ?? null,
             ],
