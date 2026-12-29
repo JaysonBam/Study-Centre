@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import type { Part, Project } from '@/api/projectTypes.ts';
 import {
   applyOptimisticPartTransition,
+  applyProjectTransition,
+  confirmProjectTransition,
   rollbackFieldEdits,
   rollbackTransition,
 } from '@/features/projects/context/optimisticTransitions.ts';
@@ -214,4 +216,33 @@ test('failed verification preserves a newer name and price on the same part', ()
   assert.equal(restored.parts[0].printStatus, 'DRAFT');
   assert.equal(restored.parts[0].partName, 'Revised');
   assert.equal(restored.parts[0].primaryServiceCost, 42);
+});
+
+test('default workspace stays on the current step until the project transition succeeds', async () => {
+  for (const [state, action, from, to] of [
+    ['REVIEW', 'COMPLETE_REVIEW', 'parts', 'quote'],
+    ['READY_FOR_PRINTING', 'MOVE_TO_PRINTING', 'quote', 'production'],
+    ['IN_PRODUCTION', 'MARK_READY_FOR_COLLECTION', 'production', 'collection'],
+  ] as const) {
+    let project: Project = { ...makeProject(), state };
+    const apply = () => {
+      [project] = applyProjectTransition([project], { projectId: project.id, action });
+    };
+    let rejectTransition!: () => void;
+    const pending = new Promise<{ data: { ok: boolean }[]; error: null }>((resolve) => {
+      rejectTransition = () => resolve({ data: [{ ok: false }], error: null });
+    });
+    const result = confirmProjectTransition(pending, apply);
+    assert.equal(getWorkspaceTabForState(project.state), from);
+    rejectTransition();
+    await result;
+    assert.equal(getWorkspaceTabForState(project.state), from);
+    await confirmProjectTransition(
+      Promise.resolve({ data: { ok: true }, error: { message: 'Failed' } }),
+      apply,
+    );
+    assert.equal(getWorkspaceTabForState(project.state), from);
+    await confirmProjectTransition(Promise.resolve({ data: [{ ok: true }], error: null }), apply);
+    assert.equal(getWorkspaceTabForState(project.state), to);
+  }
 });

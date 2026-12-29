@@ -166,7 +166,18 @@ export const applyOptimisticPartTransition = (
   });
 };
 
-export const applyOptimisticProjectTransition = (
+// The default workspace tab follows project.state, so publish the change only after confirmation.
+export async function confirmProjectTransition(
+  request: PromiseLike<{ data: unknown; error: { message: string } | null }>,
+  apply: () => void,
+) {
+  const { data, error } = await request;
+  const payload = Array.isArray(data) ? data[0] : data;
+  if (!error && payload?.ok === true) apply();
+  return { error, payload };
+}
+
+export const applyProjectTransition = (
   projects: Project[],
   {
     projectId,
@@ -209,16 +220,7 @@ export const applyOptimisticProjectTransition = (
     }
   });
 
-export function rollbackTransition(current: Project, before: Project, partId?: string): Project {
-  if (!partId) {
-    return {
-      ...current,
-      state: before.state,
-      archived: before.archived,
-      printLabel: before.printLabel,
-    };
-  }
-
+export function rollbackTransition(current: Project, before: Project, partId: string): Project {
   const previous = before.parts.find((part) => part.id === partId);
   if (!previous) return current;
 

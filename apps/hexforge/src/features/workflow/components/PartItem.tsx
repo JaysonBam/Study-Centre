@@ -48,11 +48,11 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
     part.secondaryOwnFilament,
   );
 
-  const {
-    costs,
-    total: totalServiceCost,
-    changed,
-  } = reviewServiceCosts(part, getFilamentPrice, providedFilamentPricePerGram);
+  const { costs, total: totalServiceCost } = reviewServiceCosts(
+    part,
+    getFilamentPrice,
+    providedFilamentPricePerGram,
+  );
 
   const handleChange = (field: keyof Part, value: unknown) => {
     const updates: Partial<Part> = { [field]: value };
@@ -73,7 +73,6 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
 
     setVerificationError('');
     setPendingAction('verify');
-    if (changed) updatePart(projectId, part.id, costs);
     const result = await transitionPartStatus({
       projectId,
       partId: part.id,

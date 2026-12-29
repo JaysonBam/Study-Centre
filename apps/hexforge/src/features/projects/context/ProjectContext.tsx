@@ -32,7 +32,8 @@ import {
 import { withSyncedFilamentFlags } from '@/features/projects/context/filamentSync';
 import {
   applyOptimisticPartTransition,
-  applyOptimisticProjectTransition,
+  applyProjectTransition,
+  confirmProjectTransition,
   rollbackFieldEdits,
   rollbackTransition,
 } from '@/features/projects/context/optimisticTransitions';
@@ -1207,7 +1208,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
-  const rollback = (id: string, before: Project | undefined, partId?: string) => {
+  const rollback = (id: string, before: Project | undefined, partId: string) => {
     if (before) {
       applyProjectState(
         (current) =>
@@ -1229,46 +1230,41 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     printLabel,
     reconcile = true,
   }) => {
-    const before = loadedProjectsRef.current.find((project) => project.id === projectId);
     beginProjectWrite(projectId);
-    applyProjectState(
-      (current) =>
-        applyOptimisticProjectTransition(current, {
-          projectId,
-          action,
-          printLabel,
-        }),
-      projectId,
-    );
-
     setSyncError(null);
 
     try {
       const queuedSavesOk = await flushQueuedUpdatesForProject(projectId);
       if (!queuedSavesOk) {
-        rollback(projectId, before);
+        scheduleProjectReconcile(projectId);
         return { ok: false, errors: ['Pending project edits could not be saved. Please try again.'] };
       }
 
-      const { data, error } = await transitionProjectRecord({
-        projectId,
-        action,
-        technicianName,
-        reason,
-        overrideNote,
-        printLabel,
-      });
+      const { payload, error } = await confirmProjectTransition(
+        transitionProjectRecord({
+          projectId,
+          action,
+          technicianName,
+          reason,
+          overrideNote,
+          printLabel,
+        }),
+        () =>
+          applyProjectState(
+            (current) => applyProjectTransition(current, { projectId, action, printLabel }),
+            projectId,
+          ),
+      );
 
       if (error) {
         console.error('Project transition RPC failed:', error);
         setSyncError(`Project transition: ${error.message}`);
-        rollback(projectId, before);
+        scheduleProjectReconcile(projectId);
         return { ok: false, errors: [error.message] };
       }
 
-      const payload = Array.isArray(data) ? data[0] : data;
-      if (!payload?.ok) {
-        rollback(projectId, before);
+      if (payload?.ok !== true) {
+        scheduleProjectReconcile(projectId);
         return {
           ok: false,
           errors: Array.isArray(payload?.errors) ? payload.errors : ['Transition rejected.'],
@@ -1289,7 +1285,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unexpected transition failure.';
       setSyncError(`Project transition: ${message}`);
-      rollback(projectId, before);
+      scheduleProjectReconcile(projectId);
       return { ok: false, errors: [message] };
     } finally {
       endProjectWrite(projectId);
