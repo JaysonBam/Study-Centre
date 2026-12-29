@@ -954,7 +954,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
           },
         },
       );
-      if (saved && options?.reconcile) {
+      if (!saved || options?.reconcile) {
         scheduleProjectReconcile(id);
       }
       return saved;

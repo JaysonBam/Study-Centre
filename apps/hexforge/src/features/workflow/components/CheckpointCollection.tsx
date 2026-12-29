@@ -7,11 +7,7 @@ import gmailIcon from '@/shared/assets/icons/gmail.svg';
 import { GmailReplyComposer } from '@/features/gmail/components/GmailReplyComposer';
 import { useCollection } from '../hooks/useCollection';
 
-export function CheckpointCollection(props: {
-  project: Project;
-  onReturnToProduction?: () => void;
-  onRevertToCollection?: () => void;
-}) {
+export function CheckpointCollection(props: { project: Project; onReturnToProduction?: () => void }) {
   const { project } = props;
   const {
     updateProject,

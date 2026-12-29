@@ -238,7 +238,9 @@ export const createProjectRecord = async (project: Omit<Project, 'parts'> & { pa
 };
 
 export const updateProjectRecord = async (projectId: string, updates: Partial<Project>) => {
-  const result = await supabase.from('projects').update(updates).eq('id', projectId);
+  const result = await supabase.from('projects').update(updates).eq('id', projectId).select('id');
+  if (!result.error && (result.data?.length !== 1 || result.data[0].id !== projectId))
+    return { error: { message: 'Project update was not confirmed. Reload the project.' } };
   if (
     !result.error &&
     ('gmailThreadId' in updates || 'gmailAccountEmail' in updates || 'priorityNumber' in updates)

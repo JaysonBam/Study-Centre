@@ -222,7 +222,23 @@ export function rollbackTransition(current: Project, before: Project, partId?: s
   const previous = before.parts.find((part) => part.id === partId);
   if (!previous) return current;
 
-  const parts = current.parts.map((part) => (part.id === partId ? previous : part));
+  // Only undo workflow fields. The operator may have edited the same part while the RPC ran.
+  const parts = current.parts.map((part) =>
+    part.id !== partId
+      ? part
+      : {
+          ...part,
+          printStatus: previous.printStatus,
+          checkedBy: previous.checkedBy,
+          printerName: previous.printerName,
+          startedBy: previous.startedBy,
+          removedBy: previous.removedBy,
+          collectedBy: previous.collectedBy,
+          collectedAt: previous.collectedAt,
+          collectedByStudentNumber: previous.collectedByStudentNumber,
+          printRuns: previous.printRuns,
+        },
+  );
   const collectedCount = parts.filter((part) => part.printStatus === 'COLLECTED').length;
   let nextState = before.state;
   if (previous.printStatus !== 'COLLECTED') {

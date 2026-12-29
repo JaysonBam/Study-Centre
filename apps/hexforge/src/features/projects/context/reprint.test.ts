@@ -197,3 +197,21 @@ test('rollbackFieldEdits restores failed fields without clobbering newer superse
   );
   assert.deepEqual(rolledBack, { partName: 'Newer name', primaryBrand: 'Old brand' });
 });
+
+test('failed verification preserves a newer name and price on the same part', () => {
+  const before = makeProject([{ ...makePart('a'), printStatus: 'DRAFT' }]);
+  const pending = applyOptimisticPartTransition([before], {
+    projectId: before.id,
+    partId: 'a',
+    action: 'VERIFY_PART',
+    technicianName: 'Desk',
+  })[0];
+  const edited = {
+    ...pending,
+    parts: [{ ...pending.parts[0], partName: 'Revised', primaryServiceCost: 42 }],
+  };
+  const restored = rollbackTransition(edited, before, 'a');
+  assert.equal(restored.parts[0].printStatus, 'DRAFT');
+  assert.equal(restored.parts[0].partName, 'Revised');
+  assert.equal(restored.parts[0].primaryServiceCost, 42);
+});

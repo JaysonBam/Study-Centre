@@ -4,19 +4,16 @@ import { useSettings } from '@/features/settings/context/SettingsContext';
 import { useStaffActionName } from '@/features/auth/hooks/useStaffActionName';
 import { useState } from 'react';
 import { useFeedback } from '@/shared/context/FeedbackProvider';
-import { collectParts, getStudentEmail, isCollectionBlocked } from '@/features/workflow/model/operations';
+import { collectParts } from '../model/collectParts';
+import { getStudentEmail, isCollectionBlocked } from '@/features/workflow/model/operations';
 import { createGmailDraft, GmailAuthError, requestGmailDraftAccess } from '@/api/gmail/client';
 import { renderEmailTemplate } from '@/features/gmail/model/emailTemplates';
 import { buildProjectQuoteAttachment } from '@/features/reports/lib/projectQuoteAttachment';
 import { copyRichTextToClipboard } from '@/shared/lib/clipboard';
 import { getPartFilamentSource, isProvidedFilamentSource } from '@/features/settings/model/filamentSource.ts';
 
-export function useCollection(props: {
-  project: Project;
-  onReturnToProduction?: () => void;
-  onRevertToCollection?: () => void;
-}) {
-  const { project, onReturnToProduction, onRevertToCollection } = props;
+export function useCollection(props: { project: Project; onReturnToProduction?: () => void }) {
+  const { project, onReturnToProduction } = props;
   const { updateProject, transitionPartStatus } = useProjects();
 
   const {
@@ -73,20 +70,18 @@ export function useCollection(props: {
       const technicianName = await requestStaffName('returning this part for reprint');
       if (!technicianName) return;
 
-      const transition = transitionPartStatus({
+      const result = await transitionPartStatus({
         projectId: project.id,
         partId: part.id,
         action: 'RETURN_FOR_REPRINT',
         technicianName,
         reason: 'Returned for reprint.',
       });
-      onReturnToProduction?.();
-      const result = await transition;
       if (!result.ok) {
-        onRevertToCollection?.();
         await showMessage({ title: 'Part was not returned', messages: result.errors, tone: 'error' });
         return;
       }
+      onReturnToProduction?.();
       notify({
         title: 'Part queued for reprint',
         message: `${part.partName} is back in the normal printing queue.`,

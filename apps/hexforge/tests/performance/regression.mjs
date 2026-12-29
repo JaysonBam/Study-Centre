@@ -802,3 +802,15 @@ await test('cold 30-thread inbox load batches into two requests and falls back c
   assert.equal(fallbackState.items[0].threadId, 'thread-7');
   assert.equal(fixture.requests.filter(r => r.name.startsWith('/threads/thread-')).length, 8);
 });
+
+await test('archive and revive require the requested project to still exist', async () => {
+  reset();
+  const id = fixture.projects[0].id;
+  assert.equal((await api.projectReads.updateProjectRecord(id, { archived: true })).error, null);
+  assert.equal(fixture.projects[0].archived, true);
+  fixture.projects.shift();
+  for (const archived of [false, true]) {
+    const result = await api.projectReads.updateProjectRecord(id, { archived });
+    assert.match(result.error.message, /not confirmed/);
+  }
+});

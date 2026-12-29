@@ -4,7 +4,6 @@ import { getPartFilamentSource, isProvidedFilamentSource } from '@/features/sett
 export type CheckpointReviewProps = {
   project: Project;
   onAdvanceFromLockedReview?: () => void;
-  onRevertToReview?: () => void;
 };
 
 export const COST_AFFECTING_PART_FIELDS: ReadonlySet<keyof Part> = new Set([

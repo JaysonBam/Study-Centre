@@ -5,12 +5,8 @@ import { useSettings } from '@/features/settings/context/SettingsContext';
 import { useStaffActionName } from '@/features/auth/hooks/useStaffActionName';
 import { useFeedback } from '@/shared/context/FeedbackProvider';
 
-export function useProduction(props: {
-  project: Project;
-  onAdvanceToCollection?: () => void;
-  onRevertToProduction?: () => void;
-}) {
-  const { project, onAdvanceToCollection, onRevertToProduction } = props;
+export function useProduction(props: { project: Project; onAdvanceToCollection?: () => void }) {
+  const { project, onAdvanceToCollection } = props;
   const { transitionPartStatus, transitionProjectState, updatePart } = useProjects();
 
   const { printers, brands } = useSettings();
@@ -205,22 +201,20 @@ export function useProduction(props: {
     const label = values?.printLabel.trim();
 
     setPendingAction('next-stage');
-    const transition = transitionProjectState({
+    const result = await transitionProjectState({
       projectId: project.id,
       action: 'MARK_READY_FOR_COLLECTION',
       technicianName,
       printLabel: label?.trim() || undefined,
     });
-    onAdvanceToCollection?.();
-    const result = await transition;
     setPendingAction(null);
 
     if (!result.ok) {
-      onRevertToProduction?.();
       await showMessage({ title: 'Cannot move to collection', messages: result.errors, tone: 'error' });
       return;
     }
 
+    onAdvanceToCollection?.();
     if (result.warnings && result.warnings.length > 0) {
       await showMessage({ title: 'Moved with warnings', messages: result.warnings, tone: 'warning' });
     } else {

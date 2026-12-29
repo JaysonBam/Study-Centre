@@ -57,3 +57,21 @@ test('a rate change reprices both badges and total without mutating the loaded p
   assert.equal(reviewServiceCosts({ ...part, ...review.costs }, getPrice, 0.6).changed, false);
   assert.equal(reviewServiceCosts({ ...part, secondaryMaterial: '' }, getPrice, 0.6).total, 15);
 });
+
+test('a zero provided rate stays zero and leaves the saved part unchanged', () => {
+  const part = Object.freeze({
+    primaryMaterial: 'PLA',
+    primaryEstimatedWeight: 12,
+    primaryFilamentSource: 'student_provided' as const,
+    secondaryMaterial: 'PETG',
+    secondaryEstimatedWeight: 4,
+    secondaryFilamentSource: 'misc' as const,
+    primaryServiceCost: 6,
+    secondaryServiceCost: 9,
+  });
+  const review = reviewServiceCosts(part, getPrice, 0);
+  assert.deepEqual(review.costs, { primaryServiceCost: 0, secondaryServiceCost: 9 });
+  assert.equal(review.total, 9);
+  assert.equal(review.changed, true);
+  assert.equal(part.primaryServiceCost, 6);
+});

@@ -298,28 +298,16 @@ export const ProjectTimeline = () => {
             />
           )}
           {activeTab === 'parts' && (
-            <CheckpointReview
-              project={project}
-              onAdvanceFromLockedReview={() => selectTab('quote')}
-              onRevertToReview={() => selectTab('parts')}
-            />
+            <CheckpointReview project={project} onAdvanceFromLockedReview={() => selectTab('quote')} />
           )}
           {activeTab === 'quote' && (
             <CheckpointConfirmation project={project} onAdvanceToProduction={() => selectTab('production')} />
           )}
           {activeTab === 'production' && (
-            <CheckpointPrinting
-              project={project}
-              onAdvanceToCollection={() => selectTab('collection')}
-              onRevertToProduction={() => selectTab('production')}
-            />
+            <CheckpointPrinting project={project} onAdvanceToCollection={() => selectTab('collection')} />
           )}
           {activeTab === 'collection' && (
-            <CheckpointCollection
-              project={project}
-              onReturnToProduction={() => selectTab('production')}
-              onRevertToCollection={() => selectTab('collection')}
-            />
+            <CheckpointCollection project={project} onReturnToProduction={() => selectTab('production')} />
           )}
         </div>
       </div>

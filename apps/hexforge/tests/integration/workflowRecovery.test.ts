@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { deleteWithThumbnails } from '../../src/api/deleteWithThumbnails';
-import { collectParts } from '../../src/features/workflow/model/operations';
+import { collectParts } from '../../src/features/workflow/model/collectParts';
 
 test('Collect All waits for later successes and identifies every unconfirmed part', async () => {
   const parts = ['A', 'B', 'C'].map((id, i) => ({ id, partNumber: i + 1, partName: id }));
