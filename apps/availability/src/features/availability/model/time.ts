@@ -7,9 +7,9 @@ export const DURATION_LABELS: Record<string, string> = {
   '30': '30 min',
 };
 
-export const formatTime = (date: Date) => {
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-};
+const clock = new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit', hour12: false });
+
+export const formatTime = (date: Date) => clock.format(date);
 
 export const getTrafficLight = (available: number, total: number) => {
   if (available === 0) return 'full';

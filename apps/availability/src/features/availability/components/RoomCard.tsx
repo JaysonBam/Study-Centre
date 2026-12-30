@@ -16,7 +16,7 @@ interface RoomCardProps {
 export function RoomCard({ title, subtitle, icon, counts, totalCapacity, className = '' }: RoomCardProps) {
   const availableCount = calculateTotalAvailable(counts);
   const status = getTrafficLight(availableCount, totalCapacity);
-  const percentage = Math.min(100, (availableCount / totalCapacity) * 100);
+  const percentage = totalCapacity > 0 ? Math.min(100, (availableCount / totalCapacity) * 100) : 0;
 
   const activeStyle = CARD_VARIANTS[status as keyof typeof CARD_VARIANTS];
   const durationOrder = ['120', '90', '60', '30'];
