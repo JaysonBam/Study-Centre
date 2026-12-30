@@ -15,7 +15,8 @@ create or replace function public.save_booking_with_reclaim(
   p_booked_by text,
   p_state text,
   p_reclaim_ids integer[],
-  p_reclaim_now timestamp
+  p_reclaim_now timestamp,
+  p_expected jsonb default null
 )
 returns integer
 language plpgsql
@@ -70,11 +71,11 @@ begin
         borrowed_items = coalesce(p_borrowed_items, '{}'::text[]),
         booked_by = p_booked_by,
         state = p_state
-    where id = p_booking_id
+    where id = p_booking_id and to_jsonb(bookings) = p_expected
     returning id into v_booking_id;
 
     if not found then
-      raise exception 'Booking no longer exists.' using errcode = 'P0002';
+      raise exception 'Booking changed. Reopen it before trying again.' using errcode = 'P0002';
     end if;
   end if;
 
@@ -82,10 +83,10 @@ begin
 end;
 $$;
 revoke all on function public.save_booking_with_reclaim(
-  integer, integer, integer, text, date, time, time, text, text[], text, text, integer[], timestamp
+  integer, integer, integer, text, date, time, time, text, text[], text, text, integer[], timestamp, jsonb
 ) from public;
 grant execute on function public.save_booking_with_reclaim(
-  integer, integer, integer, text, date, time, time, text, text[], text, text, integer[], timestamp
+  integer, integer, integer, text, date, time, time, text, text[], text, text, integer[], timestamp, jsonb
 ) to authenticated;
 
 create or replace function public.extend_booking(

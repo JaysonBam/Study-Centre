@@ -85,6 +85,24 @@ test('save_booking_with_reclaim rolls back all deletions if another workstation 
   ])
 })
 
+test('reclaim rolls back on a stale edit and succeeds after reopening', async () => {
+  const { rows: [late, original] } = await asUser(`
+    insert into bookings(room_id, booking_day, start_time, end_time, booked_by, state) values
+      (1,'2026-10-02','10:00','10:30','Late','Reserved'),
+      (1,'2026-10-02','10:30','11:00','Original','Active')
+    returning id, to_jsonb(bookings) as snapshot`)
+  const save = (snapshot: unknown) => asUser(
+    `select public.save_booking_with_reclaim($1,1,1,null,'2026-10-02','10:00','11:00',null,'{}',
+      'Updated','Active',$2,'2026-10-02 10:45:00',$3) as id`,
+    [original.id, [late.id], JSON.stringify(snapshot)],
+  )
+  const changed = await db.query("update bookings set booked_by='Other desk' where id=$1 returning to_jsonb(bookings) as snapshot", [original.id])
+  await assert.rejects(save(original.snapshot), /Booking changed/)
+  assert.deepEqual((await db.query('select booked_by from bookings order by id')).rows, [{booked_by:'Late'}, {booked_by:'Other desk'}])
+  assert.equal((await save(changed.rows[0].snapshot)).rows[0].id, original.id)
+  assert.deepEqual((await db.query('select booked_by from bookings')).rows, [{booked_by:'Updated'}])
+})
+
 test('extension rejects a stale booking and allows an intentional edit after reopening', async () => {
   const { rows: [original] } = await asUser(
     "insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state) values (1, 1, '2026-10-02', '10:00', '11:00', 'A', 'Active') returning id, to_jsonb(bookings) as snapshot",

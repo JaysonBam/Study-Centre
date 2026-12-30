@@ -44,7 +44,7 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
           const { rows } = await asAccount(
             db,
             caller,
-            'select public.save_booking_with_reclaim($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as result',
+            'select public.save_booking_with_reclaim($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) as result',
             [
               body.p_booking_id ?? null,
               body.p_room_id,
@@ -59,6 +59,7 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
               body.p_state,
               body.p_reclaim_ids ?? null,
               body.p_reclaim_now ?? null,
+              JSON.stringify(body.p_expected ?? null),
             ],
           )
           return route.fulfill({ json: rows[0]?.result ?? null })

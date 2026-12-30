@@ -525,6 +525,7 @@ export function useBookingActions(
           if (bookingsToDelete.length > 0) {
             const { error } = await saveBookingWithReclaim({
               p_booking_id: Number(prefill.booking.id),
+              p_expected: prefill.booking,
               p_room_id: basePayload.room_id,
               p_course_id: basePayload.course_id,
               p_course_name: basePayload.course_name,
