@@ -315,8 +315,11 @@ await test('five new threads reuse five old snapshots without flashing the old l
   const progress = [];
   const all = await api.listRecent3dPrintThreads({ onProgress: rows => progress.push(rows) });
   assert.equal(all.length, 10); assert.equal(progress.length, 1); assert.equal(progress[0].length, 10);
-  assert.equal(fixture.requests.length - from, 8);
-  assert.equal(fixture.requests.slice(from).filter(r=>r.name.startsWith('/threads/')).length, 5);
+  assert.equal(fixture.requests.length - from, 4);
+  const threadReads = fixture.requests.slice(from).filter(r=>r.name.startsWith('/threads/'));
+  assert.equal(threadReads.length, 1);
+  assert.equal(threadReads[0].name, '/threads/batch');
+  assert.equal(threadReads[0].body.ids.length, 5);
   assert.equal(all.find(row=>row.threadId==='thread-0'), old.find(row=>row.threadId==='thread-0'));
 });
 
@@ -351,7 +354,7 @@ await test('expired Gmail history forces a full current read; verification failu
   fixture.failures.set('/history?startHistoryId=1&maxResults=500', {status:404,message:'Expired cursor'});
   let from=fixture.requests.length;
   assert.equal((await api.listRecent3dPrintThreads()).length, 12);
-  assert.equal(fixture.requests.length-from, 15);
+  assert.equal(fixture.requests.length-from, 4);
   fixture.failures.set('/profile', 'Cannot verify mailbox');
   const progress=[];
   await assert.rejects(api.listRecent3dPrintThreads({onProgress:rows=>progress.push(rows)}), /Cannot verify mailbox/);
@@ -385,7 +388,7 @@ await test('three-hour reconciliation refreshes thread content from the single p
   try {
     const progress=[];
     const from=fixture.requests.length; await api.listRecent3dPrintThreads({onProgress:rows=>progress.push(rows)});
-    assert.equal(fixture.requests.length-from,14);
+    assert.equal(fixture.requests.length-from,3);
     assert.equal(progress[0][0].threadId,'thread-11');
   } finally { Date.now=originalNow; }
 });
@@ -396,7 +399,7 @@ await test('concurrent picker opens share verification; an abandoned caller cann
   const observed=api.listRecent3dPrintThreads(); controller.abort();
   await assert.rejects(abandoned,/abort/i);
   assert.equal((await observed).length,12); assert.equal(progress.length,0);
-  assert.equal(fixture.requests.length,14);
+  assert.equal(fixture.requests.length,3);
 });
 
 await test('failed changed-thread fetch publishes no old rows; UTF-8 email bodies are preserved', async () => {
@@ -477,7 +480,7 @@ await test('dashboard and import share one check and wait for verified linked un
   assert.equal(api.gmailInboxActionCount(state),10);
   const counted=states.find(state=>state.verified);
   assert.equal(counted.items.length,0); assert.equal(api.gmailInboxActionCount(counted),null);
-  assert.equal(fixture.requests.length,16);
+  assert.equal(fixture.requests.length,5);
   assert.equal(fixture.requests.filter(r=>r.name.startsWith('/threads?')).length,1);
   assert.ok(!fixture.requests.some(r=>r.name.startsWith('/messages?')));
 });
@@ -585,7 +588,7 @@ await test('any unread message in a linked thread needs action, even with a newe
   const state=api.getGmailInboxState();
   assert.equal(state.items.find(item=>item.threadId==='thread-0').snapshot.hasUnread,true);
   assert.equal(api.gmailInboxActionCount(state),11);
-  assert.equal(fixture.requests.length,16); // Same provider calls as the read-only case.
+  assert.equal(fixture.requests.length,5); // Same provider calls as the read-only case.
 });
 
 await test('cached linked unread status follows label changes and only refetches the changed thread', async () => {
@@ -629,7 +632,8 @@ await test('old browser snapshots verify missing unread flags once rather than t
   fixture.mailbox.unreadThreadIds.add('thread-0');
   let from=fixture.requests.length; await api.refreshGmailInbox();
   assert.equal(api.gmailInboxActionCount(api.getGmailInboxState()),12);
-  assert.equal(fixture.requests.slice(from).filter(r=>r.name.startsWith('/threads/')).length,12);
+  assert.equal(fixture.requests.slice(from).filter(r=>r.name.startsWith('/threads/')).length,1);
+  assert.equal(fixture.requests.slice(from).find(r=>r.name==='/threads/batch').body.ids.length,12);
   from=fixture.requests.length; await api.refreshGmailInbox();
   assert.equal(fixture.requests.length-from,4);
 });
@@ -643,7 +647,8 @@ await test('old browser snapshots verify missing Spam flags once, then reuse the
   fixture.mailbox.spamThreadIds.add('thread-0');
   let from=fixture.requests.length; await api.refreshGmailInbox();
   assert.equal(api.getGmailInboxState().items.find(item=>item.threadId==='thread-0').snapshot.hasSpam,true);
-  assert.equal(fixture.requests.slice(from).filter(r=>r.name.startsWith('/threads/')).length,12);
+  assert.equal(fixture.requests.slice(from).filter(r=>r.name.startsWith('/threads/')).length,1);
+  assert.equal(fixture.requests.slice(from).find(r=>r.name==='/threads/batch').body.ids.length,12);
   from=fixture.requests.length; await api.refreshGmailInbox();
   assert.equal(fixture.requests.length-from,4);
   assert.ok(!fixture.requests.slice(from).some(r=>r.name.startsWith('/threads/')));
@@ -772,4 +777,40 @@ await test('Create project uses the same import extraction and module defaults w
   assert.equal(form.email,'student@example.com');assert.equal(form.course,'ABC 123');
   assert.equal(form.lecturer,'Fixture Lecturer');assert.equal(form.needsPayment,false);
   assert.equal(fixture.requests.length,from);
+});
+
+await test('cold 30-thread inbox load batches into two requests and falls back cleanly on older proxies', async () => {
+  reset();
+  fixture = createFixture({ delay: 5, threadCount: 30, tailDelay: 10 });
+  api.resetGmailInbox();
+  await api.refreshGmailInbox();
+  const state = api.getGmailInboxState();
+  assert.equal(state.items.length, 30);
+  assert.equal(state.items[0].threadId, 'thread-29');
+  const batchCalls = fixture.requests.filter(r => r.name === '/threads/batch');
+  assert.equal(batchCalls.length, 2);
+  assert.equal(fixture.requests.filter(r => r.name.startsWith('/threads/') && r.name !== '/threads/batch').length, 0);
+
+  // Verify backward-compatible fallback when an older gmail-proxy rejects /threads/batch with 400.
+  reset();
+  fixture = createFixture({ delay: 2, threadCount: 8, tailDelay: 0 });
+  api.resetGmailInbox();
+  fixture.failures.set('/threads/batch', { status: 400, body: { error: 'gmail_operation_not_allowed' } });
+  await api.refreshGmailInbox();
+  const fallbackState = api.getGmailInboxState();
+  assert.equal(fallbackState.items.length, 8);
+  assert.equal(fallbackState.items[0].threadId, 'thread-7');
+  assert.equal(fixture.requests.filter(r => r.name.startsWith('/threads/thread-')).length, 8);
+});
+
+await test('archive and revive require the requested project to still exist', async () => {
+  reset();
+  const id = fixture.projects[0].id;
+  assert.equal((await api.projectReads.updateProjectRecord(id, { archived: true })).error, null);
+  assert.equal(fixture.projects[0].archived, true);
+  fixture.projects.shift();
+  for (const archived of [false, true]) {
+    const result = await api.projectReads.updateProjectRecord(id, { archived });
+    assert.match(result.error.message, /not confirmed/);
+  }
 });

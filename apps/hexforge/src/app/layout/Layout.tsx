@@ -8,6 +8,7 @@ import { useProjects } from '@/features/projects/context/ProjectContext';
 import { useSettings } from '@/features/settings/context/SettingsContext';
 import { useStaffSession } from '@/features/auth/context/StaffSessionContext';
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -88,12 +89,12 @@ const getGoogleIdentityDataString = (
 };
 
 export const Layout = () => {
-  useGmailInboxRefresh();
   const { syncStatus, clearSyncError, getProject, projectsLoading } = useProjects();
   const { staffList } = useSettings();
   const { activeStaffName, setActiveStaffName, clearActiveStaffName } = useStaffSession();
   const location = useLocation();
   const navigate = useNavigate();
+  useGmailInboxRefresh({ defer: location.pathname !== '/' && projectsLoading });
   const navListRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -545,7 +546,15 @@ export const Layout = () => {
         ref={mainRef}
         className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain px-4 py-5 sm:px-5 lg:px-6 lg:py-6 print:p-0"
       >
-        <Outlet context={outletContext} />
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center px-4 text-sm font-bold text-slate-700 dark:text-slate-300">
+              Loading...
+            </div>
+          }
+        >
+          <Outlet context={outletContext} />
+        </Suspense>
       </main>
     </div>
   );

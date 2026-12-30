@@ -122,8 +122,9 @@ const messageDate = (message: GmailMessage): string => {
   return Number.isNaN(parsed.getTime()) ? new Date(0).toISOString() : parsed.toISOString();
 };
 
-const fetchJson = async <T>(path: string, signal?: AbortSignal): Promise<T> => {
-  let response = await gmailApiFetch(path, { signal });
+const fetchJson = async <T>(path: string, signal?: AbortSignal, init?: RequestInit): Promise<T> => {
+  const requestInit: RequestInit = { ...init, signal };
+  let response = await gmailApiFetch(path, requestInit);
   for (let attempt = 0; response.status === 429 && attempt < 3; attempt++) {
     const retryAfter = response.headers.get('Retry-After');
     const seconds = retryAfter === null ? NaN : Number(retryAfter);
@@ -134,26 +135,17 @@ const fetchJson = async <T>(path: string, signal?: AbortSignal): Promise<T> => {
         : 1000 * 2 ** attempt;
     await new Promise((resolve) => setTimeout(resolve, delay));
     signal?.throwIfAborted();
-    response = await gmailApiFetch(path, { signal });
+    response = await gmailApiFetch(path, requestInit);
   }
   if (!response.ok) throw new GmailApiStatusError(response.status, await response.text());
   return response.json() as Promise<T>;
 };
 
-export const getGmailAccountEmail = async (signal?: AbortSignal): Promise<string> => {
-  const profile = await fetchJson<{ emailAddress?: string }>('/profile', signal);
-  return profile.emailAddress?.trim().toLowerCase() || '';
-};
-
-export const getGmailThread = async (
+const parseGmailThreadSnapshot = (
+  payload: GmailThreadResponse,
   threadId: string,
-  knownAccountEmail?: string,
-  signal?: AbortSignal,
-): Promise<GmailThreadSnapshot> => {
-  const [payload, accountEmail] = await Promise.all([
-    fetchJson<GmailThreadResponse>(`/threads/${encodeURIComponent(threadId)}?format=full`, signal),
-    knownAccountEmail ? Promise.resolve(knownAccountEmail) : getGmailAccountEmail(signal),
-  ]);
+  accountEmail: string,
+): GmailThreadSnapshot => {
   const rawMessages = payload.messages || [];
   const messages: GmailThreadMessage[] = rawMessages
     .map((message): GmailThreadMessage => {
@@ -201,6 +193,47 @@ export const getGmailThread = async (
   };
 };
 
+const toThreadListItem = (snapshot: GmailThreadSnapshot): GmailThreadListItem => {
+  const latest = snapshot.messages.at(-1);
+  const representative =
+    [...snapshot.messages].reverse().find((message) => message.direction === 'incoming') || latest;
+  return {
+    threadId: snapshot.id,
+    messageId: representative?.id || '',
+    senderName: representative?.senderName || '',
+    senderEmail: representative?.senderEmail || '',
+    subject: snapshot.subject,
+    messageDate: latest?.messageDate || snapshot.syncedAt,
+    preview: (representative?.body || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+    attachmentFilenames: [
+      ...new Set(
+        snapshot.messages
+          .flatMap((message) => message.attachments)
+          .filter((attachment) => isSupportedGmailAttachment(attachment.filename))
+          .map((attachment) => attachment.filename),
+      ),
+    ],
+    snapshot,
+  };
+};
+
+export const getGmailAccountEmail = async (signal?: AbortSignal): Promise<string> => {
+  const profile = await fetchJson<{ emailAddress?: string }>('/profile', signal);
+  return profile.emailAddress?.trim().toLowerCase() || '';
+};
+
+export const getGmailThread = async (
+  threadId: string,
+  knownAccountEmail?: string,
+  signal?: AbortSignal,
+): Promise<GmailThreadSnapshot> => {
+  const [payload, accountEmail] = await Promise.all([
+    fetchJson<GmailThreadResponse>(`/threads/${encodeURIComponent(threadId)}?format=full`, signal),
+    knownAccountEmail ? Promise.resolve(knownAccountEmail) : getGmailAccountEmail(signal),
+  ]);
+  return parseGmailThreadSnapshot(payload, threadId, accountEmail);
+};
+
 type RecentThreads = {
   accountEmail: string;
   year: number;
@@ -220,11 +253,15 @@ type GmailHistory = {
   }>;
 };
 const fullSyncIntervalMs = 3 * 60 * 60 * 1000;
+const GMAIL_THREAD_BATCH_SIZE = 15;
+const GMAIL_SINGLE_THREAD_CONCURRENCY = 6;
 const pendingLists = new Map<string, Promise<GmailThreadListItem[]>>();
 let cacheGeneration = 0;
+let threadBatchSupported = true;
 // Every open checks Gmail. Replies make any already-running result ineligible for persistence.
 export const invalidateRecentGmailThreads = () => {
   cacheGeneration++;
+  threadBatchSupported = true;
   pendingLists.clear();
 };
 
@@ -301,11 +338,11 @@ const loadRecent3dPrintThreads = async (
   const query = `${buildCurrentYearPrintEmailQuery('3d', year).replace(/\s+3d$/, '')} {${groupedTerms}}`;
   const generation = cacheGeneration;
   const key = `gmail-threads:${ownerId}`;
-  await removeReadSnapshots(['unread-gmail-v1:', 'recent-gmail-v2:']);
   const [threadIds, profile, saved] = await Promise.all([
     listMatchingThreadIds(query, options.signal),
     fetchJson<{ emailAddress?: string; historyId?: string }>('/profile', options.signal),
     ownerId ? readSnapshot<RecentThreads>(key) : Promise.resolve(undefined),
+    removeReadSnapshots(['unread-gmail-v1:', 'recent-gmail-v2:']),
   ]);
   const accountEmail = profile.emailAddress?.trim().toLowerCase() || '';
   options.onMembership?.(threadIds, accountEmail);
@@ -347,12 +384,8 @@ const loadRecent3dPrintThreads = async (
   }
   const previous = new Map((reusable ? saved!.items : []).map((item) => [item.threadId, item]));
   const loaded: GmailThreadListItem[] = [];
-  let newestReady = false;
-  let failed = false;
-  const sorted = () => [...loaded].sort((left, right) => right.messageDate.localeCompare(left.messageDate));
-  let nextIndex = 0;
-  const loadThread = async (threadId: string) => {
-    options.signal?.throwIfAborted();
+  const missingIds: string[] = [];
+  for (const threadId of threadIds) {
     const cached = previous.get(threadId);
     if (
       cached &&
@@ -361,46 +394,99 @@ const loadRecent3dPrintThreads = async (
       !changed.has(threadId)
     ) {
       loaded.push(cached);
-      return;
+    } else {
+      missingIds.push(threadId);
     }
-    const snapshot = await getGmailThread(threadId, accountEmail, options.signal);
-    const latest = snapshot.messages.at(-1);
-    const representative =
-      [...snapshot.messages].reverse().find((message) => message.direction === 'incoming') || latest;
-    const item = {
-      threadId: snapshot.id,
-      messageId: representative?.id || '',
-      senderName: representative?.senderName || '',
-      senderEmail: representative?.senderEmail || '',
-      subject: snapshot.subject,
-      messageDate: latest?.messageDate || snapshot.syncedAt,
-      preview: (representative?.body || '').replace(/\s+/g, ' ').trim().slice(0, 180),
-      attachmentFilenames: [
-        ...new Set(
-          snapshot.messages
-            .flatMap((message) => message.attachments)
-            .filter((attachment) => isSupportedGmailAttachment(attachment.filename))
-            .map((attachment) => attachment.filename),
-        ),
-      ],
-      snapshot,
-    } satisfies GmailThreadListItem;
-    loaded.push(item);
-    if (threadId === threadIds[0]) newestReady = true;
+  }
+
+  let newestReady = !missingIds.includes(threadIds[0]);
+  let failed = false;
+  const sorted = () => [...loaded].sort((left, right) => right.messageDate.localeCompare(left.messageDate));
+  const notifyProgressIfReady = () => {
     // With a reusable saved list, wait for changed/new rows so old mail never flashes first.
     // Gmail lists matching messages newest first; don't let a faster older request win.
     if (!failed && !reusable && newestReady) options.onProgress?.(sorted());
   };
-  await Promise.all(
-    Array.from({ length: Math.min(6, threadIds.length) }, async () => {
+
+  const loadSingleThreads = async (idsToFetch: string[]) => {
+    let nextIndex = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(GMAIL_SINGLE_THREAD_CONCURRENCY, idsToFetch.length) }, async () => {
+        try {
+          while (!failed && nextIndex < idsToFetch.length) {
+            const threadId = idsToFetch[nextIndex++];
+            options.signal?.throwIfAborted();
+            const snapshot = await getGmailThread(threadId, accountEmail, options.signal);
+            loaded.push(toThreadListItem(snapshot));
+            if (threadId === threadIds[0]) newestReady = true;
+            notifyProgressIfReady();
+          }
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+      }),
+    );
+  };
+
+  if (missingIds.length === 1 || !threadBatchSupported) {
+    await loadSingleThreads(missingIds);
+  } else if (missingIds.length > 1) {
+    const chunks: string[][] = [];
+    for (let index = 0; index < missingIds.length; index += GMAIL_THREAD_BATCH_SIZE) {
+      chunks.push(missingIds.slice(index, index + GMAIL_THREAD_BATCH_SIZE));
+    }
+
+    const fetchChunk = async (chunkIds: string[]) => {
+      options.signal?.throwIfAborted();
+      if (!threadBatchSupported) {
+        await loadSingleThreads(chunkIds);
+        return;
+      }
       try {
-        while (!failed && nextIndex < threadIds.length) await loadThread(threadIds[nextIndex++]);
+        const result = await fetchJson<{ threads?: GmailThreadResponse[] }>(
+          '/threads/batch',
+          options.signal,
+          {
+            method: 'POST',
+            body: JSON.stringify({ ids: chunkIds }),
+          },
+        );
+        const byId = new Map<string, GmailThreadResponse>();
+        for (const payload of result.threads || []) {
+          if (payload?.id) byId.set(payload.id, payload);
+        }
+        const unresolvedIds: string[] = [];
+        for (const threadId of chunkIds) {
+          const payload = byId.get(threadId);
+          if (!payload) {
+            unresolvedIds.push(threadId);
+            continue;
+          }
+          loaded.push(toThreadListItem(parseGmailThreadSnapshot(payload, threadId, accountEmail)));
+          if (threadId === threadIds[0]) newestReady = true;
+        }
+        notifyProgressIfReady();
+        if (unresolvedIds.length > 0) {
+          await loadSingleThreads(unresolvedIds);
+        }
       } catch (error) {
+        if (
+          error instanceof GmailApiStatusError &&
+          error.status === 400 &&
+          error.googleError.includes('gmail_operation_not_allowed')
+        ) {
+          threadBatchSupported = false;
+          await loadSingleThreads(chunkIds);
+          return;
+        }
         failed = true;
         throw error;
       }
-    }),
-  );
+    };
+
+    await Promise.all(chunks.map((chunkIds) => fetchChunk(chunkIds)));
+  }
   const items = sorted();
   if (
     ownerId &&

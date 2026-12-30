@@ -9,7 +9,12 @@ import {
   getAccessToken,
   recordSecurityEvent
 } from '../_shared/gmail.ts';
-import { classifyGmailProxyRequest } from '../_shared/gmailProxyPolicy.ts';
+import {
+  classifyGmailProxyRequest,
+  parseGmailThreadBatchRequest
+} from '../_shared/gmailProxyPolicy.ts';
+
+const GMAIL_BATCH_CONCURRENCY = 10;
 
 const readSafeGoogleError = async (response: Response) => {
   const payload = await response.json().catch(() => ({})) as {
@@ -45,13 +50,90 @@ Deno.serve(async (request) => {
       return jsonResponse(request, { error: 'rate_limited' }, 429);
     }
 
+    if (allowed.batch) {
+      const body = await request.text();
+      if (body.length > 35_000) return jsonResponse(request, { error: 'request_too_large' }, 413);
+      const threadIds = parseGmailThreadBatchRequest(body);
+      if (!threadIds) {
+        await recordSecurityEvent(user.id, 'gmail_proxy_request_rejected');
+        return jsonResponse(request, { error: 'gmail_operation_not_allowed' }, 400);
+      }
+
+      let currentToken = await getAccessToken(user.id);
+      let tokenRefreshPromise: Promise<string> | null = null;
+      const getRenewedToken = () => {
+        if (!tokenRefreshPromise) {
+          tokenRefreshPromise = getAccessToken(user.id, true).then((nextToken) => {
+            currentToken = nextToken;
+            return nextToken;
+          });
+        }
+        return tokenRefreshPromise;
+      };
+
+      const threads = new Array<unknown>(threadIds.length);
+      let nextIndex = 0;
+      let failedResponse: Response | null = null;
+      let rateLimited = false;
+
+      await Promise.all(
+        Array.from({ length: Math.min(GMAIL_BATCH_CONCURRENCY, threadIds.length) }, async () => {
+          while (!failedResponse && !rateLimited && nextIndex < threadIds.length) {
+            const index = nextIndex++;
+            // The request-level allowance already paid for the first distinct thread.
+            if (index > 0 && !await consumeOperationLimit(user, allowed.operation, allowed.limit)) {
+              rateLimited = true;
+              return;
+            }
+            if (rateLimited || failedResponse) return;
+            const threadId = threadIds[index];
+            const threadUrl = `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=full`;
+            const tokenUsed = currentToken;
+            let googleResponse = await fetch(threadUrl, {
+              method: 'GET',
+              headers: { Authorization: `Bearer ${tokenUsed}` }
+            });
+            if (googleResponse.status === 401) {
+              const renewed = currentToken !== tokenUsed ? currentToken : await getRenewedToken();
+              googleResponse = await fetch(threadUrl, {
+                method: 'GET',
+                headers: { Authorization: `Bearer ${renewed}` }
+              });
+            }
+            if (!googleResponse.ok) {
+              if (!failedResponse) failedResponse = googleResponse;
+              return;
+            }
+            threads[index] = await googleResponse.json();
+          }
+        })
+      );
+
+      if (rateLimited) return jsonResponse(request, { error: 'rate_limited' }, 429);
+      if (failedResponse) {
+        const failed: Response = failedResponse;
+        const safeError = await readSafeGoogleError(failed);
+        await recordSecurityEvent(user.id, 'gmail_operation_failed', {
+          operation: allowed.operation,
+          google_status: failed.status
+        });
+        return jsonResponse(
+          request,
+          { error: safeError.status, error_description: safeError.message },
+          failed.status
+        );
+      }
+
+      return jsonResponse(request, { threads }, 200);
+    }
+
     const accessToken = await getAccessToken(user.id);
     const body = request.method === 'POST' ? await request.text() : undefined;
     if (body && body.length > 35_000_000) {
       return jsonResponse(request, { error: 'request_too_large' }, 413);
     }
 
-    let googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, {
+    let googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${allowed.path}`, {
       method: allowed.method,
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -62,7 +144,7 @@ Deno.serve(async (request) => {
 
     if (googleResponse.status === 401) {
       const renewedAccessToken = await getAccessToken(user.id, true);
-      googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, {
+      googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${allowed.path}`, {
         method: allowed.method,
         headers: {
           Authorization: `Bearer ${renewedAccessToken}`,

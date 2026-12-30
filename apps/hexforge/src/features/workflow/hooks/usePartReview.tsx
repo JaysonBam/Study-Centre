@@ -6,13 +6,13 @@ import { useFeedback } from '@/shared/context/FeedbackProvider';
 import { uploadThumbnailFromBlobUrl } from '@/api/thumbnailUploads';
 import { isPartVerifiedForReview } from '@/shared/model/partVerification';
 import { analyzeProjectFiles } from '@/features/local-files/actions/projectFileImport';
-import { type CheckpointReviewProps, hasDraggedFiles } from '../model/partReviewModel';
+import { type CheckpointReviewProps, hasDraggedFiles, reviewServiceCosts } from '../model/partReviewModel';
 
 export function usePartReview(props: CheckpointReviewProps) {
   const { project, onAdvanceFromLockedReview } = props;
-  const { transitionProjectState, addExtractedParts, addPart } = useProjects();
+  const { transitionProjectState, addExtractedParts, addPart, updatePart } = useProjects();
 
-  const { getFilamentPrice } = useSettings();
+  const { getFilamentPrice, providedFilamentPricePerGram } = useSettings();
 
   const { requestStaffName } = useStaffActionName();
 
@@ -38,6 +38,8 @@ export function usePartReview(props: CheckpointReviewProps) {
           startPartNumber: project.parts.length + 1,
           getFilamentPrice,
           uploadThumbnail: uploadThumbnailFromBlobUrl,
+          defaultFilamentSource: project.defaultFilamentSource,
+          providedFilamentPricePerGram,
         });
         if (parts.length > 0) await addExtractedParts(project.id, parts);
 
@@ -58,7 +60,15 @@ export function usePartReview(props: CheckpointReviewProps) {
         setLoading(false);
       }
     },
-    [addExtractedParts, getFilamentPrice, project.id, project.parts.length, showMessage],
+    [
+      addExtractedParts,
+      getFilamentPrice,
+      project.defaultFilamentSource,
+      project.id,
+      project.parts.length,
+      providedFilamentPricePerGram,
+      showMessage,
+    ],
   );
 
   const handleFinishReview = async () => {
@@ -121,6 +131,11 @@ export function usePartReview(props: CheckpointReviewProps) {
     }
 
     setAdvancing(true);
+    // Keep report costs in sync using the existing save-before-transition path.
+    for (const part of project.parts) {
+      const { costs, changed } = reviewServiceCosts(part, getFilamentPrice, providedFilamentPricePerGram);
+      if (changed) updatePart(project.id, part.id, costs);
+    }
     const result = await transitionProjectState({
       projectId: project.id,
       action: 'COMPLETE_REVIEW',

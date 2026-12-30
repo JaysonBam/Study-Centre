@@ -41,6 +41,7 @@ export interface ProjectContextType {
   refreshProjects: () => Promise<void>;
   addProject: (data: Partial<Project>) => Promise<string | null>;
   updateProject: (id: string, data: Partial<Project>) => void;
+  setProjectArchived: (id: string, archived: boolean) => Promise<boolean>;
   saveProjectNotes: (id: string, notes: string) => Promise<boolean>;
   deleteProject: (id: string) => Promise<boolean>;
   addPart: (projectId: string) => void;

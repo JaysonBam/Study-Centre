@@ -1,4 +1,5 @@
 import type { Part } from '@/api/projectTypes';
+import { isProvidedFilamentSource, type FilamentSource } from '@/features/settings/model/filamentSource';
 
 type ParsedMaterial = {
   type?: string;
@@ -25,6 +26,8 @@ export const analyzeProjectFiles = async (args: {
   startPartNumber: number;
   getFilamentPrice: (material: string) => number;
   uploadThumbnail: (blobUrl: string) => Promise<string | null>;
+  defaultFilamentSource?: FilamentSource;
+  providedFilamentPricePerGram?: number;
 }): Promise<{ parts: Partial<Part>[]; errors: string[] }> => {
   const parts: Partial<Part>[] = [];
   const errors: string[] = [];
@@ -65,8 +68,20 @@ export const analyzeProjectFiles = async (args: {
         const secondary = materials[1];
         const primaryWeight = primary?.weight ?? 0;
         const secondaryWeight = secondary?.weight ?? 0;
-        const primaryPrice = primary?.type ? args.getFilamentPrice(primary.type) : 0;
-        const secondaryPrice = secondary?.type ? args.getFilamentPrice(secondary.type) : 0;
+        const useProvidedPrice = args.defaultFilamentSource
+          ? isProvidedFilamentSource(args.defaultFilamentSource)
+          : false;
+        const providedRate = args.providedFilamentPricePerGram ?? 0;
+        const primaryPrice = useProvidedPrice
+          ? providedRate
+          : primary?.type
+            ? args.getFilamentPrice(primary.type)
+            : 0;
+        const secondaryPrice = useProvidedPrice
+          ? providedRate
+          : secondary?.type
+            ? args.getFilamentPrice(secondary.type)
+            : 0;
         const hours = Math.floor(parsedPart.printingTime / 3600);
         const minutes = Math.floor((parsedPart.printingTime % 3600) / 60);
         const imageUrl = parsedPart.imageUrl

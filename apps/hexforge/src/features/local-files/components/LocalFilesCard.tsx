@@ -91,7 +91,7 @@ export const LocalFilesCard = ({
 }) => {
   const { state, health, client } = useLocalHelper();
   const { addExtractedParts, syncStatus } = useProjects();
-  const { getFilamentPrice } = useSettings();
+  const { getFilamentPrice, providedFilamentPricePerGram } = useSettings();
   const { confirm, notify, showMessage } = useFeedback();
   const [resolution, setResolution] = useState<ProjectResolution | null>(null);
   const [files, setFiles] = useState<LocalProjectFile[]>([]);
@@ -333,6 +333,8 @@ export const LocalFilesCard = ({
           startPartNumber: project.parts.length + 1,
           getFilamentPrice,
           uploadThumbnail: uploadThumbnailFromBlobUrl,
+          defaultFilamentSource: project.defaultFilamentSource,
+          providedFilamentPricePerGram,
         });
         const linkedParts = result.parts.map((part) => ({
           ...part,
@@ -363,7 +365,17 @@ export const LocalFilesCard = ({
         setActionId(null);
       }
     },
-    [addExtractedParts, client, getFilamentPrice, notify, project.id, project.parts.length, showMessage],
+    [
+      addExtractedParts,
+      client,
+      getFilamentPrice,
+      notify,
+      project.defaultFilamentSource,
+      project.id,
+      project.parts.length,
+      providedFilamentPricePerGram,
+      showMessage,
+    ],
   );
 
   const importAll = async () => {

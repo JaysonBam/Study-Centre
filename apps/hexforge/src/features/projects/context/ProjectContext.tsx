@@ -506,6 +506,12 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
     queueProjectUpdate(id, updateData);
   };
 
+  const setProjectArchived = async (id: string, archived: boolean) => {
+    const saved = await trackMutation('Set archive status', () => updateProjectRecord(id, { archived }));
+    if (saved) setProjects((current) => current.map((p) => (p.id === id ? { ...p, archived } : p)));
+    return saved;
+  };
+
   const saveProjectNotes = async (id: string, notes: string) => {
     if (!(await flushQueuedProjectUpdate(id))) return false;
     const saved = await trackMutation('Save project notes', () => updateProjectNotesRecord(id, notes));
@@ -831,6 +837,7 @@ export const ProjectProvider: React.FC<{ children: React.ReactNode }> = ({ child
         refreshProjects,
         addProject,
         updateProject,
+        setProjectArchived,
         saveProjectNotes,
         deleteProject,
         addPart,

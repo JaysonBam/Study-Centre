@@ -40,6 +40,7 @@ export const ProjectTimeline = () => {
     projectsLoading,
     projectsLoadError,
     updateProject,
+    setProjectArchived,
     transitionProjectState,
   } = useProjects();
   const { activeStaffName, claimActiveStaffName } = useStaffSession();
@@ -125,6 +126,7 @@ export const ProjectTimeline = () => {
       action: isReviving ? 'REOPEN_REVIEW' : 'CANCEL_PROJECT',
       technicianName: staffName,
     });
+    const saved = result.ok && (await setProjectArchived(project.id, !isReviving));
     setArchivingProject(false);
 
     if (!result.ok) {
@@ -136,7 +138,14 @@ export const ProjectTimeline = () => {
       return;
     }
 
-    updateProject(project.id, { archived: !isReviving });
+    if (!saved) {
+      notify({
+        title: 'Archive status was not saved',
+        message: 'The workflow state changed. Reload the project to check its archive status.',
+        tone: 'error',
+      });
+      return;
+    }
 
     notify({
       title: isReviving ? 'Project revived' : 'Project archived',

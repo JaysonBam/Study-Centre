@@ -37,19 +37,74 @@ export function createFixture({ delay = 120, threadCount = 30, tailDelay = 480, 
     const record = { name, method, url: url.toString(), body: init.body ? JSON.parse(init.body) : null, start: performance.now(), end: 0, bytes: 0 };
     requests.push(record);
     const isThread = gmailPath?.startsWith('/threads/');
-    if (isThread) {
+    const isThreadBatch = gmailPath === '/threads/batch' && method === 'POST';
+    const buildThreadPayload = (id) => {
+      if (mailbox.threadResponses.has(id)) return mailbox.threadResponses.get(id);
+      return {
+        id,
+        messages: [
+          {
+            id: id.replace('thread', 'message'),
+            threadId: id,
+            internalDate: String(1791356400000 + Number(id.split('-')[1]) * 1000),
+            labelIds: [
+              ...(mailbox.unreadThreadIds.has(id) ? ['UNREAD'] : []),
+              ...(mailbox.spamThreadIds.has(id) ? ['SPAM'] : []),
+              ...(mailbox.trashThreadIds.has(id) ? ['TRASH'] : []),
+            ],
+            payload: {
+              headers: [
+                { name: 'From', value: 'Fixture Student <student@example.com>' },
+                { name: 'To', value: 'printing@example.com' },
+                { name: 'Subject', value: 'Fixture print request' },
+                { name: 'Message-ID', value: '<fixture@example.com>' },
+              ],
+              parts: [
+                {
+                  partId: '0',
+                  mimeType: 'text/plain',
+                  body: { data: Buffer.from('Please print the fixture.').toString('base64url') },
+                },
+                ...attachments.map((a) => ({
+                  partId: a.partId,
+                  filename: a.filename,
+                  mimeType: a.mimeType,
+                  body: { attachmentId: a.attachmentId, size: a.size },
+                })),
+              ],
+            },
+          },
+        ],
+      };
+    };
+    if (isThread && !isThreadBatch) {
       if (activeGmail >= 6) await new Promise(resolve => gmailQueue.push(resolve));
       activeGmail += 1;
     }
-    const latency = isThread ? delay * 2 + (gmailPath.includes(`thread-${threadCount - 1}?`) ? tailDelay : 0) : delay;
+    const latency = isThreadBatch
+      ? delay * 2 + (record.body?.ids?.includes(`thread-${threadCount - 1}`) ? tailDelay : 0)
+      : isThread
+        ? delay * 2 + (gmailPath.includes(`thread-${threadCount - 1}?`) ? tailDelay : 0)
+        : delay;
     await wait(latency);
-    if (isThread) { activeGmail -= 1; gmailQueue.shift()?.(); }
+    if (isThread && !isThreadBatch) { activeGmail -= 1; gmailQueue.shift()?.(); }
     let payload = [];
     let status = 200;
     if (failures.has(name)) {
       const failure = failures.get(name);
       status = failure?.status || 500;
-      payload = { message: failure?.message || failure };
+      payload = failure?.body ?? { message: failure?.message || failure };
+    }
+    else if (isThreadBatch) {
+      const ids = Array.isArray(record.body?.ids) ? record.body.ids : [];
+      const failedId = ids.find((id) => failures.has(`/threads/${id}?format=full`));
+      if (failedId) {
+        const failure = failures.get(`/threads/${failedId}?format=full`);
+        status = failure?.status || 500;
+        payload = failure?.body ?? { message: failure?.message || failure };
+      } else {
+        payload = { threads: ids.map((id) => buildThreadPayload(id)) };
+      }
     }
     else if (gmailPath === '/profile') payload = { emailAddress: 'printing@example.com', historyId: mailbox.historyId };
     else if (gmailPath?.startsWith('/history?')) {
@@ -75,13 +130,7 @@ export function createFixture({ delay = 120, threadCount = 30, tailDelay = 480, 
     }
     else if (isThread) {
       const id = gmailPath.split('/')[2].split('?')[0];
-      payload = { id, messages: [{ id: id.replace('thread', 'message'), threadId: id, internalDate: String(1791356400000 + Number(id.split('-')[1]) * 1000), payload: { headers: [{ name: 'From', value: 'Fixture Student <student@example.com>' }, { name: 'To', value: 'printing@example.com' }, { name: 'Subject', value: 'Fixture print request' }, { name: 'Message-ID', value: '<fixture@example.com>' }], parts: [{ partId: '0', mimeType: 'text/plain', body: { data: Buffer.from('Please print the fixture.').toString('base64url') } }, ...attachments.map(a => ({ partId: a.partId, filename: a.filename, mimeType: a.mimeType, body: { attachmentId: a.attachmentId, size: a.size } }))] } }] };
-      if (mailbox.threadResponses.has(id)) payload = mailbox.threadResponses.get(id);
-      else payload.messages[0].labelIds = [
-        ...(mailbox.unreadThreadIds.has(id) ? ['UNREAD'] : []),
-        ...(mailbox.spamThreadIds.has(id) ? ['SPAM'] : []),
-        ...(mailbox.trashThreadIds.has(id) ? ['TRASH'] : [])
-      ];
+      payload = buildThreadPayload(id);
     } else if (gmailPath?.includes('/attachments/')) payload = { data: attachmentBytes.toString('base64url'), size: attachmentBytes.length };
     else if (gmailPath?.startsWith('/messages/message-')) {
       const id = gmailPath.split('/')[2].split('?')[0];

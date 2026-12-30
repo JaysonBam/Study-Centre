@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { ChevronDown, ChevronUp, Copy, FileCheck2, Loader2, Trash2 } from 'lucide-react';
 import type { Part } from '@/api/projectTypes';
 import { useSettings } from '@/features/settings/context/SettingsContext';
@@ -15,10 +15,14 @@ import {
   FILAMENT_SOURCE_VALUES,
   filamentSourceLabel,
   getPartFilamentSource,
-  isProvidedFilamentSource,
 } from '@/features/settings/model/filamentSource.ts';
 import { sourceFileName } from '@/features/local-files/model/sourceFileLink';
 import { copyPartThumbnail } from '@/api/thumbnailUploads';
+import {
+  reviewServiceCosts,
+  calculatePartServiceCosts,
+  COST_AFFECTING_PART_FIELDS,
+} from '../model/partReviewModel';
 
 interface PartItemProps {
   part: Part;
@@ -44,76 +48,23 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
     part.secondaryOwnFilament,
   );
 
-  // Auto-calculate service cost when weight/material/filament source changes
-  useEffect(() => {
-    let costPrimary = 0;
-    let costSecondary = 0;
-
-    const effectivePrimaryWeight = part.primaryEstimatedWeight || 0;
-    if (isProvidedFilamentSource(primaryFilamentSource)) {
-      costPrimary = effectivePrimaryWeight * providedFilamentPricePerGram;
-    } else {
-      const pricePerGram = getFilamentPrice(part.primaryMaterial);
-      costPrimary = effectivePrimaryWeight * pricePerGram;
-    }
-
-    const effectiveSecondaryWeight = part.secondaryEstimatedWeight || 0;
-    if (part.secondaryMaterial && effectiveSecondaryWeight > 0) {
-      if (isProvidedFilamentSource(secondaryFilamentSource)) {
-        costSecondary = effectiveSecondaryWeight * providedFilamentPricePerGram;
-      } else {
-        const pricePerGramSecondary = getFilamentPrice(part.secondaryMaterial);
-        costSecondary = effectiveSecondaryWeight * pricePerGramSecondary;
-      }
-    }
-
-    const calculatedPrimary = parseFloat(costPrimary.toFixed(2));
-    const calculatedSecondary = parseFloat(costSecondary.toFixed(2));
-
-    // Only update if value actually changed to prevent loops
-    if (
-      Math.abs(calculatedPrimary - (part.primaryServiceCost || 0)) > 0.01 ||
-      Math.abs(calculatedSecondary - (part.secondaryServiceCost || 0)) > 0.01
-    ) {
-      updatePart(projectId, part.id, {
-        primaryServiceCost: calculatedPrimary,
-        secondaryServiceCost: calculatedSecondary,
-      });
-    }
-  }, [
-    part.primaryEstimatedWeight,
-    part.primaryWeight,
-    part.primaryMaterial,
-    primaryFilamentSource,
+  const { costs, total: totalServiceCost } = reviewServiceCosts(
+    part,
     getFilamentPrice,
-    part.primaryServiceCost,
-    part.id,
-    projectId,
-    updatePart,
-    part.secondaryMaterial,
-    part.secondaryWeight,
-    part.secondaryEstimatedWeight,
-    secondaryFilamentSource,
-    part.secondaryServiceCost,
     providedFilamentPricePerGram,
-  ]);
-
-  // Local Service Costs for Headers
-  const primaryEffectiveWeight = part.primaryEstimatedWeight || 0;
-  const primaryServiceCostLocal = isProvidedFilamentSource(primaryFilamentSource)
-    ? primaryEffectiveWeight * providedFilamentPricePerGram
-    : primaryEffectiveWeight * getFilamentPrice(part.primaryMaterial);
-
-  const secondaryEffectiveWeight = part.secondaryEstimatedWeight || 0;
-  const secondaryServiceCostLocal = isProvidedFilamentSource(secondaryFilamentSource)
-    ? secondaryEffectiveWeight * providedFilamentPricePerGram
-    : secondaryEffectiveWeight * getFilamentPrice(part.secondaryMaterial || '');
+  );
 
   const handleChange = (field: keyof Part, value: unknown) => {
-    updatePart(projectId, part.id, { [field]: value });
+    const updates: Partial<Part> = { [field]: value };
+    if (COST_AFFECTING_PART_FIELDS.has(field)) {
+      const nextPart = { ...part, ...updates };
+      Object.assign(
+        updates,
+        calculatePartServiceCosts(nextPart, getFilamentPrice, providedFilamentPricePerGram),
+      );
+    }
+    updatePart(projectId, part.id, updates);
   };
-
-  const totalServiceCost = (part.primaryServiceCost || 0) + (part.secondaryServiceCost || 0);
 
   const handleVerifyPart = async () => {
     if (pendingAction) return;
@@ -179,6 +130,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
       for (let index = 0; index < count; index += 1) {
         copies.push({
           ...part,
+          ...costs,
           imageUrl: part.imageUrl ? await copyPartThumbnail(part.imageUrl) : undefined,
           printStatus: isVerifiedForReview ? 'VERIFIED' : 'DRAFT',
           checkedBy: isVerifiedForReview ? part.checkedBy : undefined,
@@ -359,7 +311,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
                   className="forge-badge forge-badge-blue px-3 py-1 text-xs"
                   title="Service Cost for this Material"
                 >
-                  R {primaryServiceCostLocal.toFixed(2)}
+                  R {costs.primaryServiceCost.toFixed(2)}
                 </div>
               </div>
 
@@ -452,7 +404,7 @@ export const PartItem = ({ part, projectId }: PartItemProps) => {
                     className="forge-badge forge-badge-pink px-3 py-1 text-xs"
                     title="Service Cost for this Material"
                   >
-                    R {secondaryServiceCostLocal.toFixed(2)}
+                    R {costs.secondaryServiceCost.toFixed(2)}
                   </div>
                 </div>
 
