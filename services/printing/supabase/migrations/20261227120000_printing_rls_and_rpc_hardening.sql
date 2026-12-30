@@ -1145,9 +1145,10 @@ begin
 end;
 $$;
 
--- Reject backslash and control-character open-redirect return paths at the database boundary too.
+-- Check new OAuth states immediately. Pre-existing short-lived states must not block
+-- the staff rollout. The callback also validates return paths before redirecting.
 alter table public.gmail_oauth_states
   drop constraint if exists gmail_oauth_states_safe_return_path;
 alter table public.gmail_oauth_states
   add constraint gmail_oauth_states_safe_return_path
-  check (return_path !~ '^/[/\\]' and return_path !~ '[[:cntrl:]]');
+  check (return_path !~ '^/[/\\]' and return_path !~ '[[:cntrl:]]') not valid;

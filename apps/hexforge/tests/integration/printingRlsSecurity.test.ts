@@ -57,6 +57,9 @@ async function createPrintingDatabase() {
     alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
   `);
 
+  for (const account of Object.values(accounts)) {
+    await db.query('insert into auth.users (id, email) values ($1, $2)', [account.id, account.email]);
+  }
   const migrationsDir = new URL('../../../../services/printing/supabase/migrations/', import.meta.url);
   const files = (await readdir(migrationsDir)).filter((name) => name.endsWith('.sql')).sort();
   for (const name of files) {
@@ -70,12 +73,16 @@ async function createPrintingDatabase() {
         drop policy if exists "Authenticated Delete Access" on storage.objects;
       `);
     }
+    if (name === '20261227120000_printing_rls_and_rpc_hardening.sql') {
+      await db.query(
+        `insert into public.gmail_oauth_states (state_hash, user_id, user_email, verifier_ciphertext, verifier_iv, return_path, expires_at)
+         values ('legacy', $1, $2, 'ct', 'iv', '/\\invalid.example', now() + interval '5 minutes')`,
+        [accounts.activeStaff.id, accounts.activeStaff.email],
+      );
+    }
     await db.exec(sql);
   }
 
-  for (const account of Object.values(accounts)) {
-    await db.query('insert into auth.users (id, email) values ($1, $2)', [account.id, account.email]);
-  }
   await db.query(
     `insert into public.profiles (id, email, full_name, status) values
       ($1, $2, 'Active Staff', 'active'),
@@ -304,6 +311,35 @@ test('pending staff cannot access data until activated, can activate own profile
     ),
     /Profile identity and access status cannot be changed|row-level security/i,
   );
+});
+
+test('a legacy OAuth state does not block migration and can be consumed once', async () => {
+  const consume = () => db.query("delete from public.gmail_oauth_states where state_hash = 'legacy' returning state_hash");
+  assert.equal((await consume()).rows.length, 1);
+  assert.equal((await consume()).rows.length, 0);
+});
+
+test('an existing staff email cannot be rebound by another account', async () => {
+  const stale = { ...accounts.activeStaff, id: accounts.outsider.id };
+  const projects = await asRole(db, 'authenticated', stale, 'select id from public.projects');
+  assert.deepEqual(projects.rows, []);
+  await assert.rejects(
+    asRole(db, 'authenticated', stale, 'update public.profiles set id = $1 where email = $2', [stale.id, stale.email]),
+    /Profile identity and access status cannot be changed/,
+  );
+});
+
+test('an unbound active profile can bind on login and refresh its name without losing access', async () => {
+  const staff = accounts.activeStaff;
+  await db.query('update public.profiles set id = null where email = $1', [staff.email]);
+  for (const name of ['First login', 'Returning staff']) {
+    const result = await asRole(db, 'authenticated', staff,
+      'update public.profiles set id = $1, full_name = $2 where email = $3 returning id',
+      [staff.id, name, staff.email]);
+    assert.deepEqual(result.rows, [{ id: staff.id }]);
+    const projects = await asRole(db, 'authenticated', staff, 'select id from public.projects');
+    assert.equal(projects.rows.length, 1);
+  }
 });
 
 test('active staff keep workflow access, revoked staff lose access immediately, and service_role keeps bookings collection RPCs', async () => {
