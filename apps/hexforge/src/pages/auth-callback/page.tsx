@@ -8,6 +8,8 @@ export default function AuthCallbackPage() {
   useEffect(() => {
     (async () => {
       try {
+        // Let Supabase parse the URL and finalize session
+        // Prefer the helper if available, otherwise fall back to parsing URL fragment
         let data: any = undefined;
         let error: any = undefined;
 
@@ -36,6 +38,7 @@ export default function AuthCallbackPage() {
           return;
         }
 
+        // Check profiles table for access
         const { data: profile, error: selectErr } = await getProfileByEmail(email);
 
         if (selectErr) {
@@ -47,11 +50,14 @@ export default function AuthCallbackPage() {
         }
 
         if (!profile) {
+          // Not on the allow-list -> sign out and show message
           await signOut();
           window.location.href = '/login?access=denied';
           return;
         }
 
+        // If pending or active, update row with latest info (id, full_name, profile_url)
+        // Also, if the profile is 'pending', mark it 'active' to indicate first successful sign-in.
         const updates: any = {};
         if (!profile.id && user.id) updates.id = user.id;
         const metadata: any = (user.user_metadata as any) || {};
@@ -86,6 +92,7 @@ export default function AuthCallbackPage() {
           }
         }
 
+        // Authorized — navigate to dashboard.
         const next = params.get('next');
         const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
         const redirectTo =

@@ -34,6 +34,7 @@ const rendererPath = (filename: string) =>
 const preloadPath = fileURLToPath(new URL('../../preload/preload.cjs', import.meta.url));
 const portableExecutablePath = () => process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 const publicSettings = (config: HelperConfig) => ({
+  schemaVersion: config.schemaVersion,
   workflowFolders: config.workflowFolders,
   port: config.port,
   allowedOrigins: config.allowedOrigins,

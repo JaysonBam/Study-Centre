@@ -222,6 +222,14 @@ img {
     font-size: clamp(2rem, 10.5vw, 2.85rem);
   }
 
+  .printer-mark {
+    width: 100%;
+  }
+
+  .project-details {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .project-detail {
     padding: 0 0.45rem;
   }

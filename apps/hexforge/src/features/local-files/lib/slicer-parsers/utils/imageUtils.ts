@@ -13,5 +13,6 @@ export async function extractImage(
     }
   }
 
+  // Fallback
   return `https://placehold.co/150x150?text=${encodeURIComponent(fallbackText)}`;
 }

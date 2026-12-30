@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { access, mkdir, open, stat } from 'node:fs/promises';
+import { access, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
@@ -41,7 +41,7 @@ export class CopyOperationManager {
       totalBytes,
     };
     this.operations.set(operation.operationId, operation);
-    void this.run(operation.operationId, sourcePath);
+    void this.run(operation.operationId, sourcePath, totalBytes);
     return { ...operation };
   }
 
@@ -55,7 +55,7 @@ export class CopyOperationManager {
     if (current) this.operations.set(operationId, { ...current, ...updates });
   }
 
-  private async run(operationId: string, sourcePath: string): Promise<void> {
+  private async run(operationId: string, sourcePath: string, totalBytes: number): Promise<void> {
     try {
       const config = this.configStore.get();
       const pickerOptions: Electron.OpenDialogOptions = {
@@ -107,18 +107,19 @@ export class CopyOperationManager {
       }
 
       this.update(operationId, { status: 'copying', destinationName: path.basename(destinationPath) });
-      const destination = await open(destinationPath, overwrite ? 'r+' : 'wx');
-      try {
-        if (overwrite) {
-          const [source, target] = await Promise.all([
-            stat(sourcePath, { bigint: true }),
-            destination.stat({ bigint: true }),
-          ]);
-          if (source.dev === target.dev && source.ino === target.ino) {
-            throw new Error('Cannot overwrite the source file. Choose a renamed copy or another folder.');
-          }
-          await destination.truncate();
+      if (overwrite) {
+        const [source, target] = await Promise.all([
+          stat(sourcePath, { bigint: true }),
+          stat(destinationPath, { bigint: true }),
+        ]);
+        if (source.dev === target.dev && source.ino === target.ino) {
+          throw new Error('Cannot overwrite the source file. Choose a renamed copy or another folder.');
         }
+      }
+      // Replace an existing copy only after its successor has been written and verified.
+      const output = overwrite ? path.join(destinationDirectory, operationId + '.tmp') : destinationPath;
+      const destination = await open(output, 'wx');
+      try {
         const readStream = createReadStream(sourcePath);
         readStream.on('data', (chunk) => {
           const current = this.operations.get(operationId);
@@ -130,17 +131,18 @@ export class CopyOperationManager {
           });
         });
         await pipeline(readStream, destination.createWriteStream());
-      } finally {
+        if ((await stat(output)).size !== totalBytes) {
+          throw new Error('The copied file size does not match the source file.');
+        }
+        if (overwrite) await rename(output, destinationPath);
+      } catch (error) {
         await destination.close();
-      }
-      const [sourceStats, destinationStats] = await Promise.all([stat(sourcePath), stat(destinationPath)]);
-      if (sourceStats.size !== destinationStats.size) {
-        throw new Error('The copied file size does not match the source file.');
+        await rm(output, { force: true });
+        throw error;
       }
       this.update(operationId, {
         status: 'completed',
-        bytesCopied: sourceStats.size,
-        totalBytes: sourceStats.size,
+        bytesCopied: totalBytes,
         destinationName: path.basename(destinationPath),
       });
     } catch (error) {

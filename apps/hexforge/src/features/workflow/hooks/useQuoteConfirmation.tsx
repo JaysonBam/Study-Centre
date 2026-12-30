@@ -122,6 +122,7 @@ export function useQuoteConfirmation(props: { project: Project; onAdvanceToProdu
   }));
 
   useEffect(() => {
+    if (quoteViews.length === 0) return;
     if (!quoteViews.some((view) => view.id === selectedQuoteViewId)) {
       setSelectedQuoteViewId(
         currentIssuedSnapshot ? `snapshot-${currentIssuedSnapshot.snapshot_version}` : quoteViews[0].id,

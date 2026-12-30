@@ -26,6 +26,10 @@ export const getAuthSession = async (): Promise<{
   const { data, error } = await supabase.auth.getSession();
   return { data: { session: publicSession(data.session) }, error };
 };
+export const getAuthUser = async (): Promise<{ data: { user: AuthUser | null }; error: Error | null }> => {
+  const { data, error } = await supabase.auth.getUser();
+  return { data: { user: data.user }, error };
+};
 export const signOut = () => supabase.auth.signOut();
 export const subscribeToAuthChanges = (callback: (event: string, session: AuthSession | null) => void) =>
   supabase.auth.onAuthStateChange((event, session) => callback(event, publicSession(session))).data

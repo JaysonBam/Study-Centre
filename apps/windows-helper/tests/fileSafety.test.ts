@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, link, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,7 +28,7 @@ const { dialog } = await import('electron');
 const { CopyOperationManager } = await import('../src/main/features/copyOperations.ts');
 hooks.deregister();
 
-for (const mode of ['same path', 'hard link', 'different file']) {
+for (const mode of ['same path', 'hard link', 'different file', 'size mismatch', 'new', 'rename', 'cancel']) {
   test(`overwrite protects the source when copying to ${mode}`, async (t) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'helper-copy-'));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -38,17 +38,21 @@ for (const mode of ['same path', 'hard link', 'different file']) {
     const destination = path.join(directory, 'part.3mf');
     await writeFile(source, 'original');
     if (mode === 'hard link') await link(source, destination);
-    if (mode === 'different file') await writeFile(destination, 'old');
+    if (['different file', 'size mismatch', 'rename', 'cancel'].includes(mode)) await writeFile(destination, 'old');
     Object.assign(dialog, {
       showOpenDialog: async () => ({ filePaths: [directory] }),
-      showMessageBox: async () => ({ response: 0 }),
+      showMessageBox: async () => ({ response: mode === 'cancel' ? 2 : mode === 'rename' ? 1 : 0 }),
     });
     const config = { get: () => ({}), update: async () => {} };
     const manager = new CopyOperationManager(config as never, () => null);
-    const { operationId } = manager.start(source, 8);
-    await t.waitFor(() => assert.match(manager.get(operationId)!.status, /^(completed|failed)$/));
+    const { operationId } = manager.start(source, mode === 'size mismatch' ? 9 : 8);
+    await t.waitFor(() => assert.match(manager.get(operationId)!.status, /^(completed|failed|cancelled)$/));
     assert.equal(await readFile(source, 'utf8'), 'original');
-    assert.equal(await readFile(destination, 'utf8'), 'original');
-    assert.equal(manager.get(operationId)?.status, mode === 'different file' ? 'completed' : 'failed');
+    const kept = ['size mismatch', 'rename', 'cancel'].includes(mode);
+    assert.equal(await readFile(destination, 'utf8'), kept ? 'old' : 'original');
+    if (mode === 'rename') assert.equal(await readFile(path.join(directory, 'part (1).3mf'), 'utf8'), 'original');
+    assert.equal((await readdir(directory)).length, mode === 'rename' ? 2 : 1);
+    const success = ['new', 'rename', 'different file'].includes(mode);
+    assert.equal(manager.get(operationId)?.status, success ? 'completed' : mode === 'cancel' ? 'cancelled' : 'failed');
   });
 }

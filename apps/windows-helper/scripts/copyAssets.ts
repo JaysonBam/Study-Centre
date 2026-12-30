@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const helperRoot = path.resolve(import.meta.dirname, '..');
@@ -14,6 +14,9 @@ await Promise.all(
   ),
 );
 await copyFile(websiteFavicon, path.join(rendererOutput, 'favicon.svg'));
+
+// Remove stale source maps if a previous local compiler configuration emitted them.
+await rm(path.join(rendererOutput, 'settings.js.map'), { force: true });
 
 // The sandboxed renderer cannot resolve Node workspace imports. Bundle its shared protocol.
 await build({

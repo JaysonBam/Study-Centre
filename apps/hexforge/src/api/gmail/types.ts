@@ -61,6 +61,10 @@ export type GmailProjectSuggestions = {
   moduleCode: string;
 };
 
+export type ProjectGmailMessageRecord = GmailThreadMessage & {
+  projectId: string;
+};
+
 export type GmailReplyContent = {
   subject: string;
   body: string;

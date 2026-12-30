@@ -1,4 +1,4 @@
-import type { Part, Project, ProjectState } from '@/api/projectTypes';
+import type { Part, PrintStatus, Project, ProjectState } from '@/api/projectTypes';
 import { isPartVerifiedForReview } from '@/shared/model/partVerification.ts';
 
 export type WorkspaceTab = 'overview' | 'parts' | 'quote' | 'production' | 'collection' | 'audit';
@@ -25,23 +25,38 @@ export const projectStateMeta: Record<ProjectState, { label: string; tone: strin
   CANCELLED: { label: 'Cancelled', tone: 'forge-badge-zinc line-through' },
 };
 
+export const printStatusMeta: Record<PrintStatus, { label: string; tone: string }> = {
+  DRAFT: { label: 'Draft', tone: 'forge-badge-slate' },
+  VERIFIED: { label: 'Verified', tone: 'forge-badge-blue' },
+  READY: { label: 'Ready', tone: 'forge-badge-teal' },
+  PRINTING: { label: 'Printing', tone: 'forge-badge-indigo' },
+  PRINTED: { label: 'Printed', tone: 'forge-badge-green' },
+  FAILED: { label: 'Failed', tone: 'forge-badge-rose' },
+  POST_PROCESSING: { label: 'Post-processing', tone: 'forge-badge-gold' },
+  COLLECTED: { label: 'Collected', tone: 'forge-badge-zinc' },
+};
+
 export const dashboardLaneMeta: Record<
   DashboardLaneKey,
   {
     title: string;
+    shortTitle: string;
     tone: string;
   }
 > = {
   toBeConfirmed: {
     title: 'To Be Confirmed',
+    shortTitle: 'Confirm',
     tone: 'forge-lane forge-lane-blue',
   },
   readyToPrint: {
     title: 'Ready for Printing',
+    shortTitle: 'Ready',
     tone: 'forge-lane forge-lane-teal',
   },
   printing: {
     title: 'Printing',
+    shortTitle: 'Printing',
     tone: 'forge-lane forge-lane-indigo',
   },
 };
@@ -189,3 +204,14 @@ export const getNextAction = (project: Project) => {
   if (project.state === 'CANCELLED') return 'Project cancelled';
   return 'Review project';
 };
+
+export const getPaymentLabel = (project: Project) => {
+  if (!project.needsPayment) return 'No payment required';
+  if (project.moduleOrLecturerPays) return 'Covered by module/lecturer';
+  if (project.receiptNumber?.trim()) return `Receipt ${project.receiptNumber.trim()}`;
+  if (project.paymentOverrideNote?.trim()) return 'Payment override approved';
+  return 'Payment required';
+};
+
+export const getPartTotalWeight = (part: Part) =>
+  (part.primaryEstimatedWeight || 0) + (part.secondaryEstimatedWeight || 0);

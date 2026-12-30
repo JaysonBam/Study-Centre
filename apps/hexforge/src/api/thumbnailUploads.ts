@@ -21,6 +21,7 @@ export async function uploadThumbnailFromBlobUrl(blobUrl: string): Promise<strin
     if (!blobUrl) return null;
 
     if (blobUrl.startsWith('blob:')) {
+      // Only allow upload when there's an active authenticated session
       try {
         const { data: sessionData } = await getAuthSession();
         const session = sessionData.session;
@@ -63,6 +64,7 @@ export async function uploadThumbnailFromBlobUrl(blobUrl: string): Promise<strin
       return publicUrl;
     }
 
+    // Just return if it's already an http/https url (like an existing image or placehold.co)
     return blobUrl;
   } catch (e) {
     console.error('Failed to upload thumbnail:', e);
