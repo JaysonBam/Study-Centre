@@ -30,6 +30,7 @@ export function Header({
     <header className={STYLES.header.container}>
       <div className={STYLES.header.inner}>
         <div className={STYLES.header.flexRow}>
+          {/* Left: Brand */}
           <div className={STYLES.header.brandContainer}>
             <div className="flex flex-col">
               <h1 className={STYLES.header.brandTitle}>MISC CDIO</h1>
@@ -37,6 +38,7 @@ export function Header({
             </div>
           </div>
 
+          {/* Center: Desktop Nav (Absolute Center) */}
           <div className={STYLES.header.centerNav}>
             {!isLiveMode && (
               <button
@@ -65,6 +67,7 @@ export function Header({
             )}
           </div>
 
+          {/* Right: Status */}
           <div className="flex items-center gap-3 lg:gap-6 z-10">
             {isLiveMode ? (
               <div className={STYLES.header.liveBadge}>

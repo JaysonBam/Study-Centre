@@ -25,7 +25,14 @@ ALTER TABLE public.bugs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Enable read access for all users" ON public.bugs
   FOR SELECT USING (true);
 
+-- Allow everyone (or authenticated) to insert bugs
+-- Assuming we want any user to report bugs
 CREATE POLICY "Enable insert for all users" ON public.bugs
   FOR INSERT WITH CHECK (true);
 
 -- Allow updates only via the RPC function (which bypasses RLS if SECURITY DEFINER)
+-- But if we want to allow admin updates from backend, we might need a policy for that.
+-- Since the user said "i will make updates and status from backend", 
+-- we assume the backend uses the service role key which bypasses RLS.
+-- So we don't need an UPDATE policy for public users, effectively disabling frontend updates 
+-- except via the RPC function.

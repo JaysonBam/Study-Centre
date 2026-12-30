@@ -2,6 +2,7 @@ import { useAvailability } from '@/features/availability/hooks/useAvailability';
 import { STYLES } from '@/features/availability/components/styles';
 import { DoorOpen, DoorClosed, Presentation, Clock } from 'lucide-react';
 
+// Components
 import { Header } from '@/features/availability/components/Header';
 import { MobileNav } from '@/features/availability/components/MobileNav';
 import { RoomCard } from '@/features/availability/components/RoomCard';
@@ -44,6 +45,7 @@ function App() {
 
   return (
     <div className={STYLES.pageContainer}>
+      {/* A. Header Section */}
       <Header
         isLiveMode={isLiveMode}
         currentSlot={currentSlot}
@@ -57,6 +59,7 @@ function App() {
       />
 
       <main className={STYLES.mainContent}>
+        {/* B. Mobile Navigation Bar (The Time Box) - Hidden on Desktop */}
         <MobileNav
           currentSlot={currentSlot}
           onPrev={handlePrev}
@@ -65,8 +68,10 @@ function App() {
           isNextDisabled={isNextDisabled}
         />
 
+        {/* C. The Cards - Mobile Stack / Desktop Grid */}
         {currentSlot && data ? (
           <div className={STYLES.layout.gridContainer}>
+            {/* 1. Open Rooms (Top Left) */}
             <RoomCard
               title="Open rooms"
               subtitle="Min 2 People"
@@ -76,6 +81,7 @@ function App() {
               className="lg:h-full"
             />
 
+            {/* 2. Closed Rooms (Top Right) */}
             <RoomCard
               title="Closed Rooms"
               subtitle="Min 4 Person"
@@ -85,6 +91,7 @@ function App() {
               className="lg:h-full"
             />
 
+            {/* 3. Boardrooms (Bottom Left) */}
             <RoomCard
               title="Boardrooms"
               subtitle="Min 6 Person"
@@ -94,6 +101,7 @@ function App() {
               className="lg:h-full"
             />
 
+            {/* 4. QR Code (Bottom Right for Desktop) */}
             <QRCodeCard />
           </div>
         ) : (
@@ -104,8 +112,10 @@ function App() {
         )}
       </main>
 
+      {/* Floating Help Button & Modal */}
       <HelpWidget />
 
+      {/* Operational Info Widget */}
       {data && (
         <OperationalInfoWidget operationHours={data.operation_hours} saturdayHours={data.saturday_hours} />
       )}

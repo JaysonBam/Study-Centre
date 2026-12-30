@@ -7,6 +7,7 @@ export const QRCodeCard = memo(function QRCodeCard() {
     <div className={STYLES.qrCard.container}>
       <div className="absolute inset-0 bg-slate-50 opacity-50 patterned-bg"></div>
 
+      {/* QR Container - Responsive Height */}
       <div className={STYLES.qrCard.codeWrapper}>
         <QRCode
           size={256}

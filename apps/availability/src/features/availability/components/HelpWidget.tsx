@@ -8,6 +8,7 @@ export function HelpWidget() {
 
   return (
     <>
+      {/* Floating Help Button (Mobile Only) */}
       <div className={STYLES.help.fab} style={{ bottom: '90px' }}>
         <button onClick={() => setIsOpen(true)} className={STYLES.help.fabButton}>
           <span className="text-sm">How to book</span>
@@ -17,6 +18,7 @@ export function HelpWidget() {
         </button>
       </div>
 
+      {/* Help Modal Overlay */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -34,6 +36,7 @@ export function HelpWidget() {
               exit={{ opacity: 0, scale: 0.5, y: 100 }}
               transition={{ type: 'spring', damping: 25, stiffness: 350 }}
             >
+              {/* Modal Header */}
               <div className={STYLES.help.header}>
                 <h3 className="text-lg font-bold text-slate-800">Booking Guide</h3>
                 <button
@@ -44,7 +47,9 @@ export function HelpWidget() {
                 </button>
               </div>
 
+              {/* Modal Content */}
               <div className={STYLES.help.content}>
+                {/* Step 1 */}
                 <div className={STYLES.help.stepRow}>
                   <div className={STYLES.help.stepNumber}>1</div>
                   <div className="space-y-1">
@@ -60,6 +65,7 @@ export function HelpWidget() {
                   </div>
                 </div>
 
+                {/* Step 2 */}
                 <div className={STYLES.help.stepRow}>
                   <div className={STYLES.help.stepNumber}>2</div>
                   <div className="space-y-1">
@@ -81,6 +87,7 @@ export function HelpWidget() {
                   </div>
                 </div>
 
+                {/* Step 3 */}
                 <div className={STYLES.help.stepRow}>
                   <div className={STYLES.help.stepNumber}>3</div>
                   <div className="space-y-1">

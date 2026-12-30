@@ -12,6 +12,7 @@ interface OperationalInfoWidgetProps {
 export function OperationalInfoWidget({ operationHours, saturdayHours }: OperationalInfoWidgetProps) {
   const [isOpen, setIsOpen] = useState(false);
 
+  // Safe access with defaults
   const opStart = operationHours?.start || '07:00';
   const opEnd = operationHours?.end || '18:00';
   const numSaturdayHours = saturdayHours || { start: '08:00', end: '12:00', enabled: false };
@@ -24,6 +25,7 @@ export function OperationalInfoWidget({ operationHours, saturdayHours }: Operati
 
   return (
     <>
+      {/* Floating Info Button */}
       <div className="lg:hidden fixed bottom-6 right-6 z-50">
         <button
           onClick={() => setIsOpen(true)}
@@ -36,6 +38,7 @@ export function OperationalInfoWidget({ operationHours, saturdayHours }: Operati
         </button>
       </div>
 
+      {/* Modal Overlay */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -53,6 +56,7 @@ export function OperationalInfoWidget({ operationHours, saturdayHours }: Operati
               exit={{ opacity: 0, scale: 0.5, y: 100 }}
               transition={{ type: 'spring', damping: 25, stiffness: 350 }}
             >
+              {/* Modal Header */}
               <div className={STYLES.help.header}>
                 <h3 className="text-lg font-bold text-slate-800">Operational Hours</h3>
                 <button
@@ -63,6 +67,7 @@ export function OperationalInfoWidget({ operationHours, saturdayHours }: Operati
                 </button>
               </div>
 
+              {/* Modal Content */}
               <div className="p-6 text-center">
                 <div className="w-14 h-14 bg-slate-50 rounded-2xl flex items-center justify-center mx-auto mb-5 transform rotate-3">
                   <Clock className="w-7 h-7 text-slate-600" />
