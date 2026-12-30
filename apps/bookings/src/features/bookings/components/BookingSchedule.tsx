@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { BookingGrid } from './BookingGrid';
 import { BookingPanel } from './BookingPanel';
 import { SearchPanel } from './SearchPanel';
@@ -6,6 +7,7 @@ import { StyledPageContainer, StyledContentContainer, StyledGridContainer } from
 import { useBookingSchedule } from '../hooks/useBookingSchedule';
 
 export function BookingsContent() {
+  const [deletedId, setDeletedId] = useState<string>();
   const {
     selectedDate,
     currentUser,
@@ -47,6 +49,7 @@ export function BookingsContent() {
             onQuickAction={handleQuickAction}
             onStatusCountsChange={handleStatusCountsChange}
             highlightedBookingId={highlightedBookingId}
+            deletedId={deletedId}
             refreshTrigger={refreshGridTrigger}
             showToast={showToast}
           />
@@ -81,7 +84,8 @@ export function BookingsContent() {
         prefill={panelData}
         defaultStaffName={currentUser}
         showToast={showToast}
-        onBookingUpdate={(staffName) => {
+        onBookingUpdate={(staffName, confirmedDelete) => {
+          setDeletedId(confirmedDelete);
           if (staffName !== undefined) setCurrentUser(staffName);
           setRefreshGridTrigger((prev) => prev + 1);
         }}

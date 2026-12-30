@@ -4,10 +4,10 @@ import {
   getRequiredTestingClock,
   saveSetting,
 } from '@/api/settings';
-import { listCourses, deleteCourses, updateCourse, createCourses } from '@/api/courses';
-import { listRooms, deleteRooms, updateRoom, createRooms } from '@/api/rooms';
+import { listCourses, writeCourse, createCourses } from '@/api/courses';
+import { listRooms, writeRoom, createRooms } from '@/api/rooms';
 import { isBookingDate, isBookingTime } from '@/shared/lib/bookingEntry';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Typography } from '@mui/material';
 import { useLayout } from '@/shared/context/LayoutContext';
 import { RoomRow, CourseRow } from '../model/settingsEditorModel';
@@ -15,6 +15,11 @@ import { RoomRow, CourseRow } from '../model/settingsEditorModel';
 export function useSettingsEditor() {
   const { setHeaderContent } = useLayout();
 
+  const savedRooms = useRef(new Map<number, RoomRow>());
+  const savedCourses = useRef(new Map<number, CourseRow>());
+  const savedSettings = useRef(new Map<string, string>());
+  const originalSettings = useRef(new Map<string, unknown>());
+  const [ready, setReady] = useState(false);
   const [savingAll, setSavingAll] = useState(false);
 
   const [loadingRooms, setLoadingRooms] = useState(false);
@@ -71,7 +76,12 @@ export function useSettingsEditor() {
   const handleCloseSnackbar = () => setSnackbar({ ...snackbar, open: false });
 
   async function loadAll(isCancelled: () => boolean = () => false) {
-    await Promise.all([fetchRooms(isCancelled), fetchCourses(isCancelled), fetchSettings(isCancelled)]);
+    const loaded = await Promise.all([
+      fetchRooms(isCancelled),
+      fetchCourses(isCancelled),
+      fetchSettings(isCancelled),
+    ]);
+    if (!isCancelled()) setReady(loaded.every(Boolean));
   }
 
   async function fetchRooms(isCancelled: () => boolean = () => false) {
@@ -84,6 +94,7 @@ export function useSettingsEditor() {
       return;
     }
     const rows = ((data ?? []) as RoomRow[]).sort((a, b) => a.name.localeCompare(b.name));
+    savedRooms.current = new Map(rows.map((row) => [row.id, row]));
     setRooms(rows);
 
     const borrowMap: Record<number, string> = {};
@@ -91,6 +102,7 @@ export function useSettingsEditor() {
       borrowMap[r.id] = (r.borrowable_items ?? []).join(', ');
     });
     setBorrowableInputs(borrowMap);
+    return true;
   }
 
   async function fetchCourses(isCancelled: () => boolean = () => false) {
@@ -102,7 +114,10 @@ export function useSettingsEditor() {
       setSnackbar({ open: true, message: 'Failed to load courses: ' + error.message, severity: 'error' });
       return;
     }
-    setCourses(((data ?? []) as CourseRow[]).sort((a, b) => a.name.localeCompare(b.name)));
+    const rows = ((data ?? []) as CourseRow[]).sort((a, b) => a.name.localeCompare(b.name));
+    savedCourses.current = new Map(rows.map((row) => [row.id, row]));
+    setCourses(rows);
+    return true;
   }
 
   async function fetchSettings(isCancelled: () => boolean = () => false) {
@@ -122,27 +137,41 @@ export function useSettingsEditor() {
         message: 'Failed to load settings: ' + firstLoadError.message,
         severity: 'error',
       });
+      return;
     }
-
-    if (hoursResult.data?.value) {
-      const v = hoursResult.data.value as any;
-      if (v.start) setOpStart(v.start);
-      if (v.end) setOpEnd(v.end);
-    }
-
-    if (satResult.data?.value) {
-      const v = satResult.data.value as any;
-      if (typeof v.enabled === 'boolean') setSatEnabled(!!v.enabled);
-      if (v.start) setSatStart(v.start);
-      if (v.end) setSatEnd(v.end);
-    }
-
-    if (testResult.data?.value) {
-      const v = testResult.data.value as any;
-      if (typeof v.enabled === 'boolean') setTestingEnabled(!!v.enabled);
-      if (v.date) setTestingDate(v.date);
-      if (v.time) setTestingTime(v.time);
-    }
+    const hours = hoursResult.data?.value;
+    const sat = satResult.data?.value;
+    const test = testResult.data?.value;
+    const operation = { start: hours?.start || opStart, end: hours?.end || opEnd };
+    const saturday = {
+      enabled: sat?.enabled === true,
+      start: sat?.start || satStart,
+      end: sat?.end || satEnd,
+    };
+    const testing = {
+      enabled: test?.enabled === true,
+      date: test?.date || testingDate,
+      time: test?.time || testingTime,
+    };
+    savedSettings.current = new Map([
+      ['operation_hours', JSON.stringify(operation)],
+      ['saturday_hours', JSON.stringify(saturday)],
+      ['testing_clock', JSON.stringify(testing)],
+    ]);
+    setOpStart(operation.start);
+    setOpEnd(operation.end);
+    setSatEnabled(saturday.enabled);
+    setSatStart(saturday.start);
+    setSatEnd(saturday.end);
+    setTestingEnabled(testing.enabled);
+    setTestingDate(testing.date);
+    setTestingTime(testing.time);
+    originalSettings.current = new Map([
+      ['operation_hours', hours],
+      ['saturday_hours', sat],
+      ['testing_clock', test],
+    ]);
+    return true;
   }
 
   async function createCourse(name: string, color_hex?: string) {
@@ -155,7 +184,7 @@ export function useSettingsEditor() {
     if (id > 0) setDeletedCourseIds((s) => [...s, id]);
   }
 
-  async function deleteRoom(id: number) {
+  const deleteRoom = useCallback((id: number) => {
     setRooms((s) => s.filter((r) => r.id !== id));
     setBorrowableInputs((s) => {
       const copy = { ...s };
@@ -163,11 +192,7 @@ export function useSettingsEditor() {
       return copy;
     });
     if (id > 0) setDeletedRoomIds((s) => [...s, id]);
-  }
-
-  function handleToggleRoomField(id: number, field: 'is_available', value: boolean) {
-    setRooms((s) => s.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
-  }
+  }, []);
 
   async function createRoom(payload: {
     name: string;
@@ -192,6 +217,7 @@ export function useSettingsEditor() {
   }
 
   async function saveAllRooms() {
+    if (!ready || savingAll) return;
     if (
       !isBookingTime(opStart) ||
       !isBookingTime(opEnd) ||
@@ -221,26 +247,34 @@ export function useSettingsEditor() {
         return Array.isArray(parsedBorrow) ? (parsedBorrow.length ? parsedBorrow : null) : null;
       };
 
-      if (deletedRoomIds.length) {
-        const { data: deleted, error } = await deleteRooms(deletedRoomIds);
-        if (error) throw error;
-        const deletedIds = new Set((deleted ?? []).map((row) => row.id));
-        const remainingRoomIds = deletedRoomIds.filter((id) => !deletedIds.has(id));
-        setDeletedRoomIds(remainingRoomIds);
-        if (remainingRoomIds.length > 0) {
-          throw new Error('Could not delete one or more rooms. Check your permissions and try again.');
-        }
+      for (const id of deletedRoomIds) {
+        const { name, max_people, min_people, borrowable_items, is_available, dynamic_labels } =
+          savedRooms.current.get(id)!;
+        const { data, error } = await writeRoom(id, {
+          name,
+          max_people,
+          min_people,
+          borrowable_items,
+          is_available,
+          dynamic_labels,
+        });
+        if (error || data?.id !== id)
+          throw new Error(
+            'Could not delete room "' + name + '". Check for changes or permissions and reload.',
+          );
+        savedRooms.current.delete(id);
+        setDeletedRoomIds((current) => current.filter((other) => other !== id));
       }
 
-      if (deletedCourseIds.length) {
-        const { data: deleted, error } = await deleteCourses(deletedCourseIds);
-        if (error) throw error;
-        const deletedIds = new Set((deleted ?? []).map((row) => row.id));
-        const remainingCourseIds = deletedCourseIds.filter((id) => !deletedIds.has(id));
-        setDeletedCourseIds(remainingCourseIds);
-        if (remainingCourseIds.length > 0) {
-          throw new Error('Could not delete one or more courses. Check your permissions and try again.');
-        }
+      for (const id of deletedCourseIds) {
+        const previous = savedCourses.current.get(id)!;
+        const { data, error } = await writeCourse(previous);
+        if (error || data?.[0]?.id !== id)
+          throw new Error(
+            'Could not delete course "' + previous.name + '". Check for changes or permissions and reload.',
+          );
+        savedCourses.current.delete(id);
+        setDeletedCourseIds((current) => current.filter((other) => other !== id));
       }
 
       const newRooms = rooms.filter((r) => r.id < 0);
@@ -248,18 +282,26 @@ export function useSettingsEditor() {
 
       const roomUpdateResults = await Promise.allSettled(
         existingRooms.map(async (row) => {
-          const payload = {
-            name: row.name,
-            max_people: row.max_people ?? null,
-            min_people: row.min_people ?? null,
-            borrowable_items: parseBorrowable(row),
-            is_available: row.is_available ?? null,
-          };
-          const { data: updated, error } = await updateRoom(row.id, payload);
-          if (error) throw error;
-          if (!updated?.length) {
-            throw new Error(`Could not update room "${row.name}".`);
+          const previous = savedRooms.current.get(row.id)!;
+          const changes: Record<string, unknown> = {};
+          const expected: Record<string, unknown> = {};
+          for (const key of ['name', 'max_people', 'min_people', 'is_available'] as const) {
+            if (previous[key] !== row[key]) {
+              expected[key] = previous[key];
+              changes[key] = row[key];
+            }
           }
+          if (borrowableInputs[row.id] !== (previous.borrowable_items ?? []).join(', ')) {
+            expected.borrowable_items = previous.borrowable_items;
+            changes.borrowable_items = parseBorrowable(row);
+          }
+          if (!Object.keys(changes).length) return;
+          const { data, error } = await writeRoom(row.id, expected, changes);
+          if (error || data?.id !== row.id)
+            throw new Error(
+              'Could not update room "' + row.name + '". Check for changes or permissions and reload.',
+            );
+          savedRooms.current.set(row.id, { ...previous, ...changes });
         }),
       );
       const failedRoomUpdate = roomUpdateResults.find(
@@ -267,38 +309,27 @@ export function useSettingsEditor() {
       );
       if (failedRoomUpdate) throw failedRoomUpdate.reason;
 
-      if (newRooms.length) {
-        const insertPayloads = newRooms.map((row) => ({
-          name: row.name,
-          max_people: row.max_people ?? null,
-          min_people: row.min_people ?? null,
-          borrowable_items: parseBorrowable(row),
-          is_available: row.is_available ?? null,
-          ...(row.dynamic_labels ? { dynamic_labels: row.dynamic_labels } : {}),
-        }));
-        const { data: created, error } = await createRooms(insertPayloads);
+      for (const row of newRooms) {
+        const { data, error } = await createRooms([
+          {
+            name: row.name,
+            max_people: row.max_people ?? null,
+            min_people: row.min_people ?? null,
+            borrowable_items: parseBorrowable(row),
+            is_available: row.is_available ?? null,
+            ...(row.dynamic_labels ? { dynamic_labels: row.dynamic_labels } : {}),
+          },
+        ]);
         if (error) throw error;
-        const createdRows = (created ?? []) as RoomRow[];
-        if (createdRows.length !== newRooms.length) {
-          throw new Error('Could not create all new rooms.');
-        }
-        const tempToCreated = new Map<number, RoomRow>(
-          newRooms.map((row, index) => [row.id, createdRows[index]]),
-        );
-        setRooms((current) =>
-          current.map((row) => {
-            const saved = tempToCreated.get(row.id);
-            return saved ? { ...row, id: saved.id } : row;
-          }),
-        );
+        const saved = data?.[0] as RoomRow;
+        if (!saved || !(saved.id > 0) || savedRooms.current.has(saved.id))
+          throw new Error('Could not confirm the new room. Reload before retrying.');
+        savedRooms.current.set(saved.id, saved);
+        setRooms((current) => current.map((room) => (room.id === row.id ? saved : room)));
         setBorrowableInputs((current) => {
-          const next = { ...current };
-          for (const [tempId, saved] of tempToCreated) {
-            if (tempId in next) {
-              next[saved.id] = next[tempId];
-              delete next[tempId];
-            }
-          }
+          if (!(row.id in current)) return current;
+          const next = { ...current, [saved.id]: current[row.id] };
+          delete next[row.id];
           return next;
         });
       }
@@ -308,14 +339,14 @@ export function useSettingsEditor() {
 
       const courseUpdateResults = await Promise.allSettled(
         existingCourses.map(async (course) => {
-          const { data: updated, error } = await updateCourse(course.id, {
-            name: course.name,
-            color_hex: course.color_hex ?? null,
-          });
+          const previous = savedCourses.current.get(course.id)!;
+          if (previous.name === course.name && previous.color_hex === course.color_hex) return;
+          const { data: updated, error } = await writeCourse(previous, course);
           if (error) throw error;
-          if (!updated?.length) {
+          if (updated?.length !== 1 || updated[0].id !== course.id) {
             throw new Error(`Could not update course "${course.name}".`);
           }
+          savedCourses.current.set(course.id, course);
         }),
       );
       const failedCourseUpdate = courseUpdateResults.find(
@@ -323,41 +354,33 @@ export function useSettingsEditor() {
       );
       if (failedCourseUpdate) throw failedCourseUpdate.reason;
 
-      if (newCourses.length) {
-        const { data: created, error } = await createCourses(
-          newCourses.map((c) => ({ name: c.name, color_hex: c.color_hex ?? null })),
-        );
+      for (const course of newCourses) {
+        const { data, error } = await createCourses([
+          { name: course.name, color_hex: course.color_hex ?? null },
+        ]);
         if (error) throw error;
-        const createdRows = (created ?? []) as CourseRow[];
-        if (createdRows.length !== newCourses.length) {
-          throw new Error('Could not create all new courses.');
-        }
-        const tempToCreated = new Map<number, CourseRow>(
-          newCourses.map((row, index) => [row.id, createdRows[index]]),
-        );
-        setCourses((current) =>
-          current.map((row) => {
-            const saved = tempToCreated.get(row.id);
-            return saved ? { ...row, id: saved.id } : row;
-          }),
-        );
+        const saved = data?.[0] as CourseRow;
+        if (!saved || !(saved.id > 0) || savedCourses.current.has(saved.id))
+          throw new Error('Could not confirm the new course. Reload before retrying.');
+        savedCourses.current.set(saved.id, saved);
+        setCourses((current) => current.map((item) => (item.id === course.id ? saved : item)));
       }
 
-      const hoursPayload = { start: opStart, end: opEnd };
-      const { error: hoursError } = await saveSetting({ key: 'operation_hours', value: hoursPayload });
-      if (hoursError) throw hoursError;
-
-      const satPayload = { enabled: satEnabled, start: satStart, end: satEnd };
-      const { error: satError } = await saveSetting({ key: 'saturday_hours', value: satPayload });
-      if (satError) throw satError;
-
-      const testingPayload = { enabled: testingEnabled, date: testingDate, time: testingTime };
-      const { error: testingError } = await saveSetting({ key: 'testing_clock', value: testingPayload });
-      if (testingError) throw testingError;
-
-      await Promise.all([fetchRooms(), fetchCourses()]);
-      setDeletedRoomIds([]);
-      setDeletedCourseIds([]);
+      for (const [key, value] of Object.entries({
+        operation_hours: { start: opStart, end: opEnd },
+        saturday_hours: { enabled: satEnabled, start: satStart, end: satEnd },
+        testing_clock: { enabled: testingEnabled, date: testingDate, time: testingTime },
+      })) {
+        const serialized = JSON.stringify(value);
+        if (savedSettings.current.get(key) === serialized) continue;
+        const { data, error } = await saveSetting(key, value, originalSettings.current.get(key));
+        if (error?.code === 'PGRST116' || error?.code === '23505')
+          throw new Error('Settings changed at another desk. Reload before saving.');
+        if (error) throw error;
+        if (data?.key !== key) throw new Error('Could not save ' + key);
+        originalSettings.current.set(key, value);
+        savedSettings.current.set(key, serialized);
+      }
       setSnackbar({ open: true, message: 'All settings saved successfully', severity: 'success' });
     } catch (err: any) {
       setSnackbar({
@@ -370,6 +393,7 @@ export function useSettingsEditor() {
     }
   }
   return {
+    ready,
     savingAll,
     loadingRooms,
     loadingCourses,
@@ -400,7 +424,6 @@ export function useSettingsEditor() {
     createCourse,
     deleteCourse,
     deleteRoom,
-    handleToggleRoomField,
     createRoom,
     saveAllRooms,
   };

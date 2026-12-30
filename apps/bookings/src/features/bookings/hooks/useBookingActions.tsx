@@ -450,7 +450,7 @@ export function useBookingActions(
               showToast('Not Saved', 'Booking would end before start time.', 'info');
             }
             resetFormToDefaults();
-            onBookingUpdate?.();
+            onBookingUpdate?.(undefined, prefill?.booking ? String(prefill.booking.id) : undefined);
             onClose();
             return;
           } else {
@@ -824,7 +824,7 @@ export function useBookingActions(
         if (error) throw error;
       }
       showToast('Deleted', 'Booking deleted', 'info');
-      onBookingUpdate?.();
+      onBookingUpdate?.(undefined, scope === 'single' ? String(prefill.booking.id) : undefined);
       onClose();
     } catch (err: any) {
       showToast('Delete failed', err?.message, 'error');

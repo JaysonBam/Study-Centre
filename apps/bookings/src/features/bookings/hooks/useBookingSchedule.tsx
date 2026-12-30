@@ -38,15 +38,14 @@ export function useBookingSchedule() {
 
   const [snackbarSeverity, setSnackbarSeverity] = useState<'success' | 'error' | 'info'>('info');
 
-  const showToast = (
-    title: string,
-    description: string,
-    severity: 'success' | 'error' | 'info' = 'success',
-  ) => {
-    setSnackbarMessage(`${title}: ${description}`);
-    setSnackbarSeverity(severity);
-    setSnackbarOpen(true);
-  };
+  const showToast = useCallback(
+    (title: string, description: string, severity: 'success' | 'error' | 'info' = 'success') => {
+      setSnackbarMessage(`${title}: ${description}`);
+      setSnackbarSeverity(severity);
+      setSnackbarOpen(true);
+    },
+    [],
+  );
 
   const handleStatusCountsChange = useCallback((late: number, overdue: number) => {
     setStatusCounts((prev) => {
@@ -307,12 +306,14 @@ export function useBookingSchedule() {
             if (now <= bookingStart) {
               const { error } = await deleteBooking(bookingId);
               if (error) throw error;
+              setRefreshGridTrigger((prev) => prev + 1);
               showToast('Deleted', 'Booking deleted (ended before start time)', 'info');
               return;
             } else {
               const newEndTime = format(now, 'HH:mm:ss');
               const { error } = await updateBooking(bookingId, { state: newState, end_time: newEndTime });
               if (error) throw error;
+              setRefreshGridTrigger((prev) => prev + 1);
 
               await logEvent('state_change', {
                 type: logType,
@@ -326,6 +327,7 @@ export function useBookingSchedule() {
           } else {
             const { error } = await updateBooking(bookingId, { state: newState });
             if (error) throw error;
+            setRefreshGridTrigger((prev) => prev + 1);
 
             await logEvent('state_change', {
               type: logType,
@@ -340,6 +342,7 @@ export function useBookingSchedule() {
           // Group end only updates state, not individual timings.
           const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
           if (error) throw error;
+          setRefreshGridTrigger((prev) => prev + 1);
 
           await logEvent('state_change', {
             type: logType,
@@ -355,6 +358,7 @@ export function useBookingSchedule() {
       if (scope === 'group') {
         const { error } = await updateBookingGroupState(booking.bulk_booking_id, { state: newState });
         if (error) throw error;
+        setRefreshGridTrigger((prev) => prev + 1);
 
         await logEvent('state_change', {
           type: logType,
@@ -366,6 +370,7 @@ export function useBookingSchedule() {
       } else {
         const { error } = await updateBooking(bookingId, { state: newState });
         if (error) throw error;
+        setRefreshGridTrigger((prev) => prev + 1);
 
         await logEvent('state_change', {
           type: logType,

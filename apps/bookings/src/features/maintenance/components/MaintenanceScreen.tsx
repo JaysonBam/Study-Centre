@@ -1,5 +1,5 @@
-import { listRoomMaintenance, updateRoom } from '@/api/rooms';
-import { useEffect, useState } from 'react';
+import { listRoomMaintenance, writeRoom } from '@/api/rooms';
+import { memo, useEffect, useState, useCallback } from 'react';
 import {
   Box,
   Typography,
@@ -76,33 +76,16 @@ export default function MaintenancePage() {
     }
   };
 
-  const toggleIssue = async (roomId: number, issueLabel: string, issueEmoji: string) => {
-    const room = rooms.find((r) => r.id === roomId);
-    if (!room) return;
-
-    const fullLabel = `${issueLabel} ${issueEmoji}`;
-    const currentLabels = room.dynamic_labels || [];
-    const hasIssue = currentLabels.includes(fullLabel);
-
-    let newLabels: string[];
-    if (hasIssue) {
-      newLabels = currentLabels.filter((l) => l !== fullLabel);
-    } else {
-      newLabels = [...currentLabels, fullLabel];
-    }
-
-    setRooms(rooms.map((r) => (r.id === roomId ? { ...r, dynamic_labels: newLabels } : r)));
-
-    try {
-      const { error } = await updateRoom(roomId, { dynamic_labels: newLabels });
-
-      if (error) throw error;
-    } catch (error) {
-      console.error('Error updating room:', error);
-      showMessage('Failed to update room', 'error');
-      setRooms(rooms.map((r) => (r.id === roomId ? { ...r, dynamic_labels: currentLabels } : r)));
-    }
-  };
+  const onSaved = useCallback((room: Room) => {
+    setRooms((current) => current.map((r) => (r.id === room.id ? room : r)));
+  }, []);
+  const onFailure = useCallback(() => {
+    setSnackbar({
+      open: true,
+      severity: 'error',
+      message: 'Room update failed. Reload to check for changes.',
+    });
+  }, []);
 
   const totalRooms = rooms.length;
   const roomsWithIssues = rooms.filter((r) => r.dynamic_labels && r.dynamic_labels.length > 0).length;
@@ -208,88 +191,9 @@ export default function MaintenancePage() {
         </Grid>
 
         <Grid container spacing={2}>
-          {rooms.map((room) => {
-            const hasIssues = room.dynamic_labels && room.dynamic_labels.length > 0;
-            return (
-              <Grid item xs={12} md={6} xl={4} key={room.id}>
-                <Paper
-                  variant="outlined"
-                  sx={{
-                    p: 1.5,
-                    px: 2,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    transition: 'box-shadow 0.2s',
-                    '&:hover': { boxShadow: 2 },
-                  }}
-                >
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                    <Typography variant="body1" fontWeight="bold">
-                      {room.name}
-                    </Typography>
-                    {hasIssues ? (
-                      <Chip
-                        label="Review"
-                        color="warning"
-                        size="small"
-                        variant="outlined"
-                        icon={<WarningAmberIcon sx={{ fontSize: '1rem !important' }} />}
-                        sx={{ height: 24, px: 0.5 }}
-                      />
-                    ) : (
-                      <Chip
-                        label="OK"
-                        color="success"
-                        size="small"
-                        variant="outlined"
-                        icon={<CheckCircleIcon sx={{ fontSize: '1rem !important' }} />}
-                        sx={{ height: 24, px: 0.5 }}
-                      />
-                    )}
-                  </Box>
-
-                  <Box sx={{ display: 'flex', gap: 1 }}>
-                    {MAINTENANCE_ISSUES.map((issue) => {
-                      const fullLabel = `${issue.label} ${issue.emoji}`;
-                      const isChecked = room.dynamic_labels?.includes(fullLabel) || false;
-
-                      return (
-                        <Button
-                          key={issue.label}
-                          variant={isChecked ? 'contained' : 'outlined'}
-                          color={isChecked ? issue.color : 'inherit'}
-                          onClick={() => toggleIssue(room.id, issue.label, issue.emoji)}
-                          sx={{
-                            minWidth: 36,
-                            height: 36,
-                            borderRadius: 1,
-                            p: 0,
-                            color: isChecked ? 'white' : 'text.disabled',
-                            borderColor: isChecked ? 'transparent' : 'divider',
-                            '&:hover': {
-                              borderColor: isChecked ? 'transparent' : 'text.primary',
-                            },
-                          }}
-                          title={issue.label}
-                        >
-                          <Typography
-                            sx={{
-                              fontSize: '1.1rem',
-                              lineHeight: 1,
-                              filter: isChecked ? 'none' : 'grayscale(100%) opacity(0.5)',
-                            }}
-                          >
-                            {issue.emoji}
-                          </Typography>
-                        </Button>
-                      );
-                    })}
-                  </Box>
-                </Paper>
-              </Grid>
-            );
-          })}
+          {rooms.map((room) => (
+            <MaintenanceRoom key={room.id} room={room} onSaved={onSaved} onFailure={onFailure} />
+          ))}
         </Grid>
       </Container>
 
@@ -301,3 +205,125 @@ export default function MaintenancePage() {
     </Box>
   );
 }
+
+const MaintenanceRoom = memo(function MaintenanceRoom({
+  room,
+  onSaved,
+  onFailure,
+}: {
+  room: Room;
+  onSaved: (room: Room) => void;
+  onFailure: () => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const toggleIssue = async (issueLabel: string, issueEmoji: string) => {
+    if (saving) return;
+    const fullLabel = `${issueLabel} ${issueEmoji}`;
+    const currentLabels = room.dynamic_labels || [];
+    const hasIssue = currentLabels.includes(fullLabel);
+
+    let newLabels: string[];
+    if (hasIssue) {
+      newLabels = currentLabels.filter((l) => l !== fullLabel);
+    } else {
+      newLabels = [...currentLabels, fullLabel];
+    }
+
+    setSaving(true);
+    try {
+      const { data, error } = await writeRoom(
+        room.id,
+        { dynamic_labels: room.dynamic_labels },
+        { dynamic_labels: newLabels },
+      );
+      if (error || data?.id !== room.id) onFailure();
+      else onSaved({ ...room, dynamic_labels: newLabels });
+    } catch {
+      onFailure();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const hasIssues = room.dynamic_labels && room.dynamic_labels.length > 0;
+  return (
+    <Grid item xs={12} md={6} xl={4} key={room.id}>
+      <Paper
+        variant="outlined"
+        sx={{
+          p: 1.5,
+          px: 2,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          transition: 'box-shadow 0.2s',
+          '&:hover': { boxShadow: 2 },
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Typography variant="body1" fontWeight="bold">
+            {room.name}
+          </Typography>
+          {hasIssues ? (
+            <Chip
+              label="Review"
+              color="warning"
+              size="small"
+              variant="outlined"
+              icon={<WarningAmberIcon sx={{ fontSize: '1rem !important' }} />}
+              sx={{ height: 24, px: 0.5 }}
+            />
+          ) : (
+            <Chip
+              label="OK"
+              color="success"
+              size="small"
+              variant="outlined"
+              icon={<CheckCircleIcon sx={{ fontSize: '1rem !important' }} />}
+              sx={{ height: 24, px: 0.5 }}
+            />
+          )}
+        </Box>
+
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          {MAINTENANCE_ISSUES.map((issue) => {
+            const fullLabel = `${issue.label} ${issue.emoji}`;
+            const isChecked = room.dynamic_labels?.includes(fullLabel) || false;
+
+            return (
+              <Button
+                key={issue.label}
+                disabled={saving}
+                variant={isChecked ? 'contained' : 'outlined'}
+                color={isChecked ? issue.color : 'inherit'}
+                onClick={() => toggleIssue(issue.label, issue.emoji)}
+                sx={{
+                  minWidth: 36,
+                  height: 36,
+                  borderRadius: 1,
+                  p: 0,
+                  color: isChecked ? 'white' : 'text.disabled',
+                  borderColor: isChecked ? 'transparent' : 'divider',
+                  '&:hover': {
+                    borderColor: isChecked ? 'transparent' : 'text.primary',
+                  },
+                }}
+                title={issue.label}
+              >
+                <Typography
+                  sx={{
+                    fontSize: '1.1rem',
+                    lineHeight: 1,
+                    filter: isChecked ? 'none' : 'grayscale(100%) opacity(0.5)',
+                  }}
+                >
+                  {issue.emoji}
+                </Typography>
+              </Button>
+            );
+          })}
+        </Box>
+      </Paper>
+    </Grid>
+  );
+});

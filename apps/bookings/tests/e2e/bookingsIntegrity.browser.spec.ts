@@ -326,6 +326,44 @@ test('settings reports rejected writes, retains unfinished edits and pending del
   expect(roomRows).toEqual([{ name: 'Room 1 Renamed', dynamic_labels: ['Lights 💡'] }])
 })
 
+test('one room edit writes only that field and a stale edit cannot overwrite another desk', async ({ page, context }) => {
+  await db.exec("insert into rooms(name, max_people, min_people) values ('Room 2', 6, 1)")
+  await prepareContext(context, accounts.admin)
+  await page.goto('/settings')
+  const name = page.locator('input[value="Room 1"]')
+  const save = page.getByRole('button', { name: 'Save All Changes' })
+  await expect(save).toBeEnabled()
+  await name.fill('Studio')
+  await db.exec("update rooms set max_people = 12 where id = 1; update rooms set name = 'Other desk' where name = 'Room 2'")
+  const writes: unknown[] = []
+  page.on('request', request => {
+    if (request.url().includes('/rest/v1/') && request.method() !== 'GET') writes.push(request.postDataJSON())
+  })
+  await save.click()
+  await expect(page.getByText('All settings saved successfully')).toBeVisible()
+  expect(writes).toEqual([{ name: 'Studio' }])
+  expect((await db.query('select name, max_people from rooms order by id')).rows).toEqual([
+    { name: 'Studio', max_people: 12 }, { name: 'Other desk', max_people: 6 },
+  ])
+  await page.locator('input[value="Room 2"]').fill('Stale')
+  await save.click()
+  await expect(page.getByText(/Could not update room/)).toBeVisible()
+  expect(writes).toEqual([{ name: 'Studio' }, { name: 'Stale' }])
+  expect((await db.query("select id from rooms where name = 'Other desk'")).rows).toHaveLength(1)
+})
+
+test('a stale maintenance toggle keeps the other workstation labels and displays no unconfirmed issue', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  await page.goto('/maintenance')
+  const lights = page.getByTitle('Lights').first()
+  await expect(lights).toBeVisible()
+  await db.exec("update rooms set dynamic_labels = array['Other issue'] where id = 1")
+  await lights.click()
+  await expect(page.getByText(/Room update failed/)).toBeVisible()
+  await expect(lights).not.toHaveClass(/MuiButton-contained/)
+  expect((await db.query('select dynamic_labels from rooms where id = 1')).rows).toEqual([{ dynamic_labels: ['Other issue'] }])
+})
+
 test('delayed collection project responses cannot overwrite or close a newly selected project', async ({
   page,
   context,
@@ -409,4 +447,82 @@ test('delayed collection project responses cannot overwrite or close a newly sel
   await expect(workspace).toBeVisible()
   await expect(workspace.getByRole('heading', { name: 'PRJ02', exact: true })).toBeVisible()
   await expect(page.getByText('Delayed PRJ03 failure', { exact: true })).not.toBeVisible()
+})
+
+test('settings wait for every list and preserve concurrent color and hours edits', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  const release = Promise.withResolvers<void>()
+  await page.route('**/rest/v1/rooms*', async route => {
+    await release.promise
+    await route.fallback()
+  })
+  await page.goto('/settings')
+  const course = page.locator('input[value="Course 1"]')
+  await expect(course).toBeDisabled()
+  release.resolve()
+  await expect(course).toBeEnabled()
+  await course.fill('Renamed')
+  await db.exec(`update courses set color_hex = '#456789';
+    update settings set value = '{"start":"07:00","end":"18:00"}' where key = 'operation_hours'`)
+  await page.getByLabel('Start Time', { exact: true }).first().fill('09:00')
+  await page.getByRole('button', { name: 'Save All Changes' }).click()
+  await expect(page.getByText(/Settings changed at another desk/)).toBeVisible()
+  expect((await db.query('select name, color_hex from courses')).rows).toEqual([{ name: 'Renamed', color_hex: '#456789' }])
+  expect((await db.query("select value from settings where key = 'operation_hours'")).rows[0].value).toEqual({ start: '07:00', end: '18:00' })
+})
+
+test('report refuses a duplicate booking across full pages even if the count stays equal', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  const orders: (string | null)[] = []
+  await page.route('**/rest/v1/bookings*', route => {
+    const params = new URL(route.request().url()).searchParams
+    orders.push(params.get('order'))
+    const offset = Number(params.get('offset'))
+    return route.fulfill({
+      headers: { 'Access-Control-Expose-Headers': 'Content-Range', 'Content-Range': offset ? '1-1/2' : '0-0/2' },
+      json: [{ id: 1, room_id: 1, booking_day: '2026-10-02', start_time: '09:00', end_time: '10:00' }],
+    })
+  })
+  await page.goto('/report')
+  await page.getByRole('button', { name: 'Download Excel Report' }).click()
+  await expect(page.getByText('Bookings changed during export. Please retry.')).toBeVisible()
+  expect(orders).toEqual(['id.asc', 'id.asc'])
+})
+
+test('course deletion refuses a concurrent rename', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  await page.goto('/settings')
+  const course = page.locator('input[value="Course 1"]')
+  await expect(course).toBeEnabled()
+  await page.getByRole('row').filter({ has: course }).getByRole('button').click()
+  await db.exec("update courses set name = 'Other desk'")
+  await page.getByRole('button', { name: 'Save All Changes' }).click()
+  await expect(page.getByText(/Could not delete course/)).toBeVisible()
+  expect((await db.query('select name from courses')).rows).toEqual([{ name: 'Other desk' }])
+})
+
+test('retry after a rejected second course keeps the first ID without duplicating it', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  let inserts = 0
+  await page.route('**/rest/v1/courses*', route => {
+    if (route.request().method() === 'POST' && ++inserts === 2)
+      return route.fulfill({ status: 403, json: { message: 'Second insert rejected' } })
+    return route.fallback()
+  })
+  await page.goto('/settings')
+  const name = page.getByPlaceholder('New Course Name')
+  for (const value of ['First', 'Second']) {
+    await name.fill(value)
+    await page.getByRole('row').filter({ has: name }).getByRole('button').click()
+  }
+  const save = page.getByRole('button', { name: 'Save All Changes' })
+  await save.click()
+  await expect(page.getByText(/Error saving settings/)).toBeVisible()
+  const first = (await db.query("select id from courses where name = 'First'")).rows[0]
+  await page.locator('input[value="First"]').fill('Changed')
+  await save.click()
+  await expect(page.getByText('All settings saved successfully')).toBeVisible()
+  expect(inserts).toBe(3)
+  expect((await db.query("select id from courses where name = 'Changed'")).rows).toEqual([first])
+  expect((await db.query('select name from courses order by id')).rows.map(row => row.name)).toEqual(['Course 1', 'Changed', 'Second'])
 })

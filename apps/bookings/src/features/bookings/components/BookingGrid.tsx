@@ -39,6 +39,7 @@ interface BookingGridProps {
   onQuickAction?: (bookingId: string, action: 'activate' | 'end', source?: 'quick' | 'double_tap') => void;
   onStatusCountsChange?: (late: number, overdue: number) => void;
   highlightedBookingId?: string | null;
+  deletedId?: string;
   refreshTrigger?: number;
   showToast?: (title: string, description: string, severity?: 'success' | 'error' | 'info') => void;
 }
@@ -59,6 +60,7 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
   onQuickAction,
   onStatusCountsChange,
   highlightedBookingId,
+  deletedId,
   refreshTrigger = 0,
   showToast = () => {},
 }) => {
@@ -67,7 +69,12 @@ export const BookingGrid: React.FC<BookingGridProps> = ({
     openingHoursProp ?? { start: '06:00', end: '21:00' },
   );
   const [loading, setLoading] = useState(true);
-  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [loadedBookings, setBookings] = useState<Booking[]>([]);
+  // A confirmed deletion can leave the grid immediately while the day refresh reconciles other desks.
+  const bookings = useMemo(
+    () => (deletedId ? loadedBookings.filter((row) => row.id !== deletedId) : loadedBookings),
+    [loadedBookings, deletedId],
+  );
   const [hoveredCell, setHoveredCell] = useState<{ roomId: string | null; timeSlotIso: string | null }>({
     roomId: null,
     timeSlotIso: null,
