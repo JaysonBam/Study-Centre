@@ -88,6 +88,12 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
           )
           return route.fulfill({ json: rows[0]?.result ?? null })
         }
+        if (name === 'change_booking_group') {
+          const { rows } = await asAccount(db, caller,
+            'select public.change_booking_group($1,$2,$3,$4) as result',
+            [body.p_group, JSON.stringify(body.p_expected), body.p_action, JSON.stringify(body.p_changes)])
+          return route.fulfill({ json: rows[0]?.result ?? null })
+        }
         if (name === 'extend_booking_group') {
           const { rows } = await asAccount(
             db,

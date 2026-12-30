@@ -1,17 +1,19 @@
-import { getOperationHours } from '@/api/settings';
+import { parseOpeningHours } from '@/api/scheduleBootstrap';
+import { getRequiredOperationHours } from '@/api/settings';
 import { getBookingGroup, listAvailabilityBookings } from '@/api/bookings';
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { format, parseISO } from 'date-fns';
 import { getRoomAvailability, rankRooms } from '../model/roomRecommendations';
 import { useConfirm } from '../context/ConfirmDialogContext';
 import { useNow } from '../context/NowContext';
-import { type BookingRange } from '@/shared/lib/bookingEntry';
+import { timeMinutes, type BookingRange } from '@/shared/lib/bookingEntry';
 import type { BookingPanelProps } from '../types';
 
 export function useBookingDraft({
   open,
   prefill = null,
   defaultStaffName = '',
+  openingHours: openingHoursProp,
   showToast = () => {},
   rooms,
 }: BookingPanelProps) {
@@ -141,13 +143,21 @@ export function useBookingDraft({
     return sel;
   });
 
-  const [availability, setAvailability] = useState<{ date: string; bookings: any[] } | null>(null);
+  const [availability, setAvailability] = useState<{ date: string; bookings: any[] } | null>(() => {
+    const initial = prefill?.initialDayBookings;
+    if (initial && initial.date === startDate) return initial;
+    return null;
+  });
 
   const availabilityReady = availability?.date === startDate;
 
   const dayBookings = useMemo(
     () => (availabilityReady ? availability!.bookings : []),
     [availability, availabilityReady],
+  );
+
+  const initialAvailabilityConsumedRef = useRef(
+    Boolean(prefill?.initialDayBookings && prefill.initialDayBookings.date === startDate),
   );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -183,11 +193,14 @@ export function useBookingDraft({
     if (prefill?.booking?.bulk_booking_id) {
       getBookingGroup(prefill.booking.bulk_booking_id).then(({ data, error }) => {
         if (cancelled) return;
-        if (error || !data?.length) {
+        if (error || !data?.some((row) => String(row.id) === String(prefill.booking.id))) {
           setSaveError('Could not load the bulk group. Reopen the booking to try again.');
           return;
         }
-        setBulkGroupBookings(data);
+        // Keep the original values from the form if the selected row changed during loading.
+        setBulkGroupBookings(
+          data.map((row) => (String(row.id) === String(prefill.booking.id) ? prefill.booking : row)),
+        );
         setGroupReady(true);
       });
     }
@@ -210,16 +223,18 @@ export function useBookingDraft({
 
   const [isSmartSelecting, setIsSmartSelecting] = useState(false);
 
+  const [smartSelectLoading, setSmartSelectLoading] = useState(false);
+
   const [rankedRooms, setRankedRooms] = useState<any[]>([]);
 
   const [currentRankIndex, setCurrentRankIndex] = useState(0);
 
-  const [openingHours, setOpeningHours] = useState<{ start: string; end: string }>({
-    start: '06:00',
-    end: '21:00',
-  });
+  const [openingHours, setOpeningHours] = useState<{ start: string; end: string }>(
+    () => openingHoursProp ?? { start: '06:00', end: '21:00' },
+  );
 
   const [hoursReady, setHoursReady] = useState(false);
+  const hoursRequest = useRef(0);
 
   const smartRequestId = useRef(0);
 
@@ -227,38 +242,43 @@ export function useBookingDraft({
 
   useEffect(() => {
     smartRequestId.current += 1;
+    setSmartSelectLoading(false);
     setIsSmartSelecting(false);
     setRankedRooms([]);
     setCurrentRankIndex(0);
   }, [open, startDate, startClock, openingHours, rooms, currentTime]);
 
   useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
+    const request = ++hoursRequest.current;
     setHoursReady(false);
-    const loadHours = async () => {
-      const { data, error } = await getOperationHours();
-      if (cancelled) return;
-      if (error) {
+    if (!open || prefill?.loadingBooking) return;
+
+    // Bootstrap hours are for display only. Each form must validate against a fresh read.
+    void getRequiredOperationHours().then(({ data, error }) => {
+      if (request !== hoursRequest.current) return;
+      const { start, end } = parseOpeningHours(data?.value);
+      if (error || !data?.value || !(timeMinutes(start) < timeMinutes(end))) {
         showToast('Warning', 'Could not load opening hours', 'info');
         return;
       }
-      const value = data?.value as any;
-      setOpeningHours({
-        start: value?.start ?? value?.open ?? '06:00',
-        end: value?.end ?? value?.close ?? '21:00',
-      });
+      setOpeningHours((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
       setHoursReady(true);
-    };
-    loadHours();
+    });
     return () => {
-      cancelled = true;
+      hoursRequest.current++;
     };
-  }, [open]);
+  }, [open, prefill?.loadingBooking, openingHoursProp]);
 
   useEffect(() => {
+    if (!startDate || !open || prefill?.loadingBooking) {
+      setAvailability(null);
+      return;
+    }
+    if (initialAvailabilityConsumedRef.current && availability?.date === startDate) {
+      initialAvailabilityConsumedRef.current = false;
+      return;
+    }
     setAvailability(null);
-    if (!startDate || !open) return;
     let cancelled = false;
     const fetchBookings = async () => {
       const { data, error } = await listAvailabilityBookings(startDate);
@@ -269,11 +289,11 @@ export function useBookingDraft({
       }
       setAvailability({ date: startDate, bookings: data });
     };
-    fetchBookings();
+    void fetchBookings();
     return () => {
       cancelled = true;
     };
-  }, [startDate, open]);
+  }, [startDate, open, prefill?.loadingBooking]);
 
   const roomRequest = useMemo(
     () => ({
@@ -391,6 +411,7 @@ export function useBookingDraft({
   };
 
   const handleSmartSelect = async () => {
+    if (smartSelectLoading) return;
     if (!hoursReady) {
       showToast('Unavailable', 'Opening hours have not loaded. Please reopen the booking form.', 'info');
       return;
@@ -403,32 +424,39 @@ export function useBookingDraft({
       return;
     }
     const requestId = ++smartRequestId.current;
-    const { data: bookings, error } = await listAvailabilityBookings(startDate);
-    if (requestId !== smartRequestId.current) return;
-    if (error || !bookings) {
-      showToast('Unavailable', 'Could not load availability data. Please try Smart Select again.', 'info');
-      return;
+    setSmartSelectLoading(true);
+    try {
+      const { data: bookings, error } = await listAvailabilityBookings(startDate);
+      if (requestId !== smartRequestId.current) return;
+      if (error || !bookings) {
+        showToast('Unavailable', 'Could not load availability data. Please try Smart Select again.', 'info');
+        return;
+      }
+      setAvailability({ date: startDate, bookings });
+      const ranked = rankRooms(size, rooms, bookings, {
+        ...roomRequest,
+        duration: duration ? Number(duration) : 30,
+      });
+      if (ranked.length === 0) {
+        setIsSmartSelecting(false);
+        setRankedRooms([]);
+        showToast(
+          'No rooms found',
+          'No rooms fit this group with at least 30 minutes available within opening hours.',
+          'info',
+        );
+        return;
+      }
+      setRankedRooms(ranked);
+      setCurrentRankIndex(0);
+      smartRequestedDuration.current = duration;
+      selectSmartRoom(ranked[0], bookings);
+      setIsSmartSelecting(true);
+    } finally {
+      if (requestId === smartRequestId.current) {
+        setSmartSelectLoading(false);
+      }
     }
-    setAvailability({ date: startDate, bookings });
-    const ranked = rankRooms(size, rooms, bookings, {
-      ...roomRequest,
-      duration: duration ? Number(duration) : 30,
-    });
-    if (ranked.length === 0) {
-      setIsSmartSelecting(false);
-      setRankedRooms([]);
-      showToast(
-        'No rooms found',
-        'No rooms fit this group with at least 30 minutes available within opening hours.',
-        'info',
-      );
-      return;
-    }
-    setRankedRooms(ranked);
-    setCurrentRankIndex(0);
-    smartRequestedDuration.current = duration;
-    selectSmartRoom(ranked[0], bookings);
-    setIsSmartSelecting(true);
   };
 
   const selectNextRankedRoom = () => {
@@ -494,6 +522,7 @@ export function useBookingDraft({
     setBulkRoomIds,
     isSmartSelecting,
     setIsSmartSelecting,
+    smartSelectLoading,
     rankedRooms,
     setRankedRooms,
     currentRankIndex,

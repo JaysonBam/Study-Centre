@@ -1,5 +1,5 @@
 import { searchBookingsForDate } from '@/api/bookings';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
 import {
   IconButton,
@@ -15,11 +15,14 @@ import { Search as SearchIcon, Close as CloseIcon } from '@mui/icons-material';
 import { StyledSearchPanel } from './styles';
 import { useNow } from '../context/NowContext';
 import { getBookingSoftState } from '../model/helpers';
+import type { GridBookingRow } from '../types';
 
 interface SearchPanelProps {
   isOpen: boolean;
   onClose: () => void;
   selectedDate: Date;
+  scheduleBookings?: GridBookingRow[];
+  rooms?: Array<{ id: string; name: string }>;
   onBookingSelect?: (bookingId: string) => void;
   showToast?: (title: string, description: string, severity?: 'success' | 'error' | 'info') => void;
   initialFilter?: 'late' | 'overdue' | null;
@@ -29,6 +32,8 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   isOpen,
   onClose,
   selectedDate,
+  scheduleBookings = [],
+  rooms = [],
   onBookingSelect,
   showToast = () => {},
   initialFilter = null,
@@ -39,31 +44,71 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
   const { currentTime } = useNow();
   const [filter, setFilter] = useState<'all' | 'Active' | 'Reserved' | 'Ended' | 'late' | 'overdue'>('all');
 
+  const dateStr = format(selectedDate, 'yyyy-MM-dd');
+  const roomNameById = useMemo(() => new Map(rooms.map((room) => [String(room.id), room.name])), [rooms]);
+  const seededBookings = useMemo(
+    () =>
+      scheduleBookings
+        .filter((row) => !row.booking_day || row.booking_day === dateStr)
+        .map((row) => {
+          const startPart = row.start_time.includes('T') ? row.start_time.split('T')[1] : row.start_time;
+          const endPart = row.end_time.includes('T') ? row.end_time.split('T')[1] : row.end_time;
+          return {
+            id: row.id,
+            room_id: row.room_id,
+            start_time: startPart,
+            end_time: endPart,
+            state: row.state,
+            student_numbers: row.student_numbers ?? null,
+            booked_by: row.booked_by,
+            booking_day: row.booking_day ?? dateStr,
+            rooms: { name: roomNameById.get(String(row.room_id)) || 'Unknown Room' },
+          };
+        }),
+    [scheduleBookings, dateStr, roomNameById],
+  );
+
+  const [searchFailed, setSearchFailed] = useState(false);
+
   useEffect(() => {
-    if (isOpen) {
-      if (initialFilter) {
-        setFilter(initialFilter);
-      }
-      fetchBookings();
-    } else {
+    if (!isOpen) {
       setFilter('all');
       setSearchQuery('');
+      return;
     }
-  }, [isOpen, selectedDate, initialFilter]);
+    if (initialFilter) {
+      setFilter(initialFilter);
+    }
+  }, [isOpen, initialFilter]);
 
-  const fetchBookings = async () => {
-    setLoading(true);
-    const dateStr = format(selectedDate, 'yyyy-MM-dd');
-    const { data, error } = await searchBookingsForDate(dateStr);
-
-    if (error) {
-      console.error('Search error', error);
-      showToast('Error', 'Failed to search bookings', 'error');
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setSearchFailed(false);
+    const seeded = seededBookings;
+    if (seeded.length > 0) {
+      setBookings(seeded);
+      setLoading(false);
     } else {
-      setBookings(data || []);
+      setBookings([]);
+      setLoading(true);
     }
-    setLoading(false);
-  };
+    void searchBookingsForDate(dateStr).then(({ data, error }) => {
+      if (cancelled) return;
+      if (error || !data) {
+        setBookings([]);
+        setSearchFailed(true);
+        console.error('Search error', error);
+        showToast('Error', 'Failed to search bookings', 'error');
+      } else {
+        setBookings(data || []);
+      }
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, dateStr, seededBookings, showToast]);
 
   const filteredBookings = bookings.filter((booking) => {
     if (currentTime) {
@@ -198,7 +243,9 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
       </Box>
 
       <Box sx={{ flex: 1, overflow: 'auto', p: 2 }}>
-        {loading ? (
+        {searchFailed ? (
+          <Typography role="alert">Search unavailable. Reopen search to retry.</Typography>
+        ) : loading ? (
           <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
             <CircularProgress size={24} />
           </Box>

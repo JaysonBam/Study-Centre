@@ -16,6 +16,7 @@ import {
   Box,
   Typography,
   CircularProgress,
+  LinearProgress,
   Grid,
   FormHelperText,
   Alert,
@@ -66,6 +67,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
     contentRef,
     clearFieldError,
     isBulkEdit,
+    groupReady,
     bulkGroupBookings,
     isBulkBooking,
     setIsBulkBooking,
@@ -75,6 +77,7 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
     setBulkRoomIds,
     isSmartSelecting,
     setIsSmartSelecting,
+    smartSelectLoading,
     rankedRooms,
     setRankedRooms,
     currentRankIndex,
@@ -100,13 +103,21 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
     shouldHighlightReserve,
     helpDescription,
   } = useBookingActions(props, draft);
+  const loadingExisting = Boolean(prefill?.loadingBooking);
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth aria-describedby={helpId}>
+    <Dialog
+      transitionDuration={{ exit: 0 }}
+      open={open}
+      onClose={onClose}
+      maxWidth="md"
+      fullWidth
+      aria-describedby={helpId}
+    >
       <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <Box>
           {isBulkEdit
             ? `Edit Bulk Group (${bulkGroupBookings.length} rooms)`
-            : prefill?.booking
+            : prefill?.booking || loadingExisting
               ? 'Edit Booking'
               : 'New Booking'}
           {isBulkCount
@@ -114,20 +125,27 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
             : studentNumbers && ` - ${studentNumbers.split('\n').filter((l) => l.trim()).length} students`}
           <ContextHelp id={helpId} label="Booking help" description={helpDescription} />
         </Box>
-        {!prefill?.booking && (
+        {!prefill?.booking && !loadingExisting && (
           <FormControlLabel
             control={<Switch checked={isBulkBooking} onChange={(e) => setIsBulkBooking(e.target.checked)} />}
             label="Bulk Mode"
           />
         )}
       </DialogTitle>
+      {loading && <LinearProgress />}
       <DialogContent ref={contentRef} dividers sx={{ overflowX: 'hidden' }}>
-        {loading ? (
+        {loadingExisting ? (
           <Box display="flex" justifyContent="center" p={4}>
             <CircularProgress />
           </Box>
         ) : (
-          <Grid container spacing={2}>
+          <Grid
+            component="fieldset"
+            disabled={loading}
+            sx={{ border: 0, p: 0, m: 0, minWidth: 0 }}
+            container
+            spacing={2}
+          >
             {saveError && (
               <Grid item xs={12}>
                 <Alert severity="error">{saveError}</Alert>
@@ -307,9 +325,13 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
                         <Button
                           variant="outlined"
                           onClick={handleSmartSelect}
+                          disabled={smartSelectLoading || loading}
+                          startIcon={
+                            smartSelectLoading ? <CircularProgress size={16} color="inherit" /> : undefined
+                          }
                           sx={{ height: 56, minWidth: 120, ml: 1 }}
                         >
-                          Smart Select
+                          {smartSelectLoading ? 'Finding...' : 'Smart Select'}
                         </Button>
                       ))}
                   </Box>
@@ -488,7 +510,11 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
         )}
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
-        {prefill?.booking ? (
+        {loadingExisting ? (
+          <Button onClick={onClose} color="inherit">
+            Cancel
+          </Button>
+        ) : prefill?.booking ? (
           <>
             <Box flexGrow={1} display="flex" gap={1}>
               <TextField
@@ -518,7 +544,11 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
                 <MenuItem value="Ended">Ended</MenuItem>
               </TextField>
             </Box>
-            <Button color="error" onClick={handleDelete} disabled={loading}>
+            <Button
+              color="error"
+              onClick={handleDelete}
+              disabled={loading || (!!prefill?.booking?.bulk_booking_id && !groupReady)}
+            >
               Delete
             </Button>
             <Button variant="contained" onClick={() => handleSave(selectedState)} disabled={loading}>

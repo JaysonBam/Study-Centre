@@ -1,8 +1,9 @@
 import { getSession, signOut, onAuthStateChange } from '@/api/auth';
 import { getCurrentProfile } from '@/api/profiles';
+import { clearScheduleBootstrap, prefetchScheduleBootstrap } from '@/api/scheduleBootstrap';
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { Box, Toolbar } from '@mui/material';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CustomThemeProvider } from '@/shared/context/ThemeContext';
 
 import LoginPage from '@/pages/login/LoginPage';
@@ -44,6 +45,7 @@ function Layout({
   const location = useLocation();
   const [currentUser, setCurrentUser] = useState<User | undefined>(undefined);
   const [loading, setLoading] = useState(true);
+  const awaitingInitialProfile = useRef(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,12 +59,23 @@ function Layout({
           data: { session },
           error: sessionError,
         } = await getSession();
+        if (cancelled) return;
+        // On later visits the schedule has already started its own reads.
+        if (
+          session?.user.email &&
+          !sessionError &&
+          awaitingInitialProfile.current &&
+          location.pathname === '/bookings'
+        ) {
+          prefetchScheduleBootstrap();
+        }
         const { data: profile, error } =
           session?.user.email && !sessionError
             ? await getCurrentProfile(session.user.email)
             : { data: null, error: null };
         if (cancelled) return;
         if (!session || !profile || error || !hasProfileAccess(profile)) {
+          clearScheduleBootstrap();
           setCurrentUser(undefined);
           setLoading(true);
           navigate('/login', { replace: true });
@@ -81,6 +94,7 @@ function Layout({
           authorisation: profile.authorisation,
           analytics: profile.analytics,
         });
+        awaitingInitialProfile.current = false;
         setLoading(false);
         clearTimeout(expiryTimer);
         if (profile.access_expires_at) {
@@ -91,6 +105,7 @@ function Layout({
         }
       } catch {
         if (!cancelled) {
+          clearScheduleBootstrap();
           setCurrentUser(undefined);
           setLoading(true);
           navigate('/login', { replace: true });
@@ -111,12 +126,15 @@ function Layout({
     document.addEventListener('visibilitychange', onVisible);
     const {
       data: { subscription },
-    } = onAuthStateChange(() => {
+    } = onAuthStateChange((event) => {
+      if (event === 'INITIAL_SESSION') return;
+      clearScheduleBootstrap();
       // Keep Supabase calls outside its auth callback to avoid a session-lock wait.
       queueMicrotask(getProfile);
     });
     return () => {
       cancelled = true;
+      if (location.pathname === '/bookings') clearScheduleBootstrap();
       clearTimeout(expiryTimer);
       clearInterval(interval);
       window.removeEventListener('focus', getProfile);
@@ -126,6 +144,7 @@ function Layout({
   }, [navigate, location.pathname]);
 
   const handleSignOut = async () => {
+    clearScheduleBootstrap();
     await signOut();
     navigate('/login');
   };

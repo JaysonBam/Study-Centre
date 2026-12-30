@@ -291,9 +291,10 @@ export function useSettingsEditor() {
               changes[key] = row[key];
             }
           }
-          if (borrowableInputs[row.id] !== (previous.borrowable_items ?? []).join(', ')) {
+          const nextBorrowable = parseBorrowable(row);
+          if ((nextBorrowable ?? []).join(', ') !== (previous.borrowable_items ?? []).join(', ')) {
             expected.borrowable_items = previous.borrowable_items;
-            changes.borrowable_items = parseBorrowable(row);
+            changes.borrowable_items = nextBorrowable;
           }
           if (!Object.keys(changes).length) return;
           const { data, error } = await writeRoom(row.id, expected, changes);
@@ -302,6 +303,12 @@ export function useSettingsEditor() {
               'Could not update room "' + row.name + '". Check for changes or permissions and reload.',
             );
           savedRooms.current.set(row.id, { ...previous, ...changes });
+          if ('borrowable_items' in changes) {
+            const normalized = ((changes.borrowable_items as string[] | null) ?? []).join(', ');
+            setBorrowableInputs((current) =>
+              current[row.id] === normalized ? current : { ...current, [row.id]: normalized },
+            );
+          }
         }),
       );
       const failedRoomUpdate = roomUpdateResults.find(

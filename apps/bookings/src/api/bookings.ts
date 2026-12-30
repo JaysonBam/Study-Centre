@@ -37,8 +37,20 @@ export async function createBookings(records: Record<string, unknown> | Record<s
   return result;
 }
 
-export const updateBookingGroup = (bulkBookingId: string, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId).select('id'));
+export const changeBookingGroup = (
+  groupId: string | null,
+  expected: { id: string | number }[],
+  action: 'update' | 'extend' | 'delete',
+  changes: Record<string, unknown> = {},
+) =>
+  apiResult(
+    supabase.rpc('change_booking_group', {
+      p_group: groupId,
+      p_expected: expected,
+      p_action: action,
+      p_changes: changes,
+    }),
+  );
 
 export const findEarlierBookings = (startTime: string, bookingDay: string, roomId: string | number) =>
   apiResult(
@@ -64,33 +76,29 @@ export const endEarlierBookings = (
       .eq('room_id', roomId)
       .eq('booking_day', bookingDay)
       .lt('start_time', startTime)
-      .neq('state', 'Ended'),
+      .neq('state', 'Ended')
+      .select('id, end_time'),
   );
 
-async function changeBooking(id: string | number, updates?: Record<string, unknown>) {
-  const query = updates ? supabase.from('bookings').update(updates) : supabase.from('bookings').delete();
-  const result = await apiResult(query.eq('id', id).select('id').single());
-  if (result.error?.code === 'PGRST116' || (!result.error && String(result.data?.id) !== String(id))) {
+type BookingSnapshot = { id: string | number };
+
+async function changeBooking(booking: BookingSnapshot, updates?: Record<string, unknown>) {
+  const result = await changeBookingGroup(null, [booking], updates ? 'update' : 'delete', updates);
+  if (result.error) return { data: null, error: result.error };
+  if (!confirmedGroup([booking], result.data))
     return { data: null, error: { message: 'Booking changed or unavailable. Refresh the schedule.' } };
-  }
-  return result;
+  return { data: { id: booking.id }, error: null };
 }
 
-export const deleteBooking = (id: string | number) => changeBooking(id);
-export const updateBooking = (id: string | number, updates: Record<string, unknown>) =>
-  changeBooking(id, updates);
+export const deleteBooking = (booking: BookingSnapshot) => changeBooking(booking);
+export const updateBooking = (booking: BookingSnapshot, updates: Record<string, unknown>) =>
+  changeBooking(booking, updates);
 
 export const saveBookingWithReclaim = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('save_booking_with_reclaim', parameters));
 
 export const extendBooking = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('extend_booking', parameters));
-
-export const extendBookingGroup = (parameters: Record<string, unknown>) =>
-  apiResult(supabase.rpc('extend_booking_group', parameters));
-
-export const deleteBookingGroup = (bulkBookingId: string) =>
-  apiResult(supabase.from('bookings').delete().eq('bulk_booking_id', bulkBookingId));
 
 export const searchBookingsForDate = (bookingDay: string) =>
   apiResult(
@@ -118,25 +126,37 @@ export const getBooking = (id: string | number) =>
   apiResult(supabase.from('bookings').select('*').eq('id', id).single());
 
 export const getBookingHandover = (id: string | number) =>
-  apiResult(
-    supabase
-      .from('bookings')
-      .select('start_time, end_time, booking_day, borrowed_items, bulk_booking_id, room_id, rooms(name)')
-      .eq('id', id)
-      .single(),
-  );
+  apiResult(supabase.from('bookings').select('*, rooms(name)').eq('id', id).single());
 
-export const updateBookingGroupState = (bulkBookingId: string, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('bookings').update(updates).eq('bulk_booking_id', bulkBookingId));
+export function confirmedGroup(
+  expected: { id: number | string }[],
+  actual: { id: number | string }[] | null,
+) {
+  if (!expected.length || !Array.isArray(actual) || actual.length !== expected.length) return false;
+  const ids = new Set(actual.map((row) => String(row.id)));
+  return ids.size === expected.length && expected.every((row) => ids.has(String(row.id)));
+}
 
-export function subscribeToBookings(date: string, onChange: () => void) {
+export async function updateBookingGroupState(
+  bulkBookingId: string,
+  group: { id: string | number }[],
+  updates: Record<string, unknown>,
+) {
+  const result = await changeBookingGroup(bulkBookingId, group, 'update', updates);
+  if (result.error) throw result.error;
+  if (!confirmedGroup(group, result.data)) throw new Error('Could not confirm the entire group.');
+}
+
+export function subscribeToBookings(date: string, onChange: () => void, onSubscribed?: () => void) {
   const channel = supabase.channel(`bookings_realtime_${date}_${Date.now()}`);
   channel
     .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, (payload) => {
       if ((payload.new && 'booking_day' in payload.new && payload.new.booking_day === date) || payload.old)
         onChange();
     })
-    .subscribe(() => {});
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') onSubscribed?.();
+    });
   return () => {
     void channel.unsubscribe();
   };

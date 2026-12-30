@@ -1,7 +1,8 @@
 import { supabase } from './_internal/supabase';
 import { apiResult } from './_internal/result';
 
-export const listCourseChoices = () => apiResult(supabase.from('courses').select('id,name').order('name'));
+export const listCourseChoices = () =>
+  apiResult(supabase.from('courses').select('id,name,color_hex').order('name'));
 
 export const listCourseNames = () => apiResult(supabase.from('courses').select('id, name'));
 
