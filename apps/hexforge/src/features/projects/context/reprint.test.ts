@@ -1,13 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Part, Project } from '@/api/projectTypes.ts';
-import {
-  applyOptimisticPartTransition,
-  applyProjectTransition,
-  confirmProjectTransition,
-  rollbackFieldEdits,
-  rollbackTransition,
-} from '@/features/projects/context/optimisticTransitions.ts';
+import { applyOptimisticPartTransition } from '@/features/projects/context/optimisticTransitions.ts';
 import {
   buildDashboardLanes,
   getNextAction,
@@ -158,91 +152,5 @@ test('parts waiting in collection can also be sent back for reprint', () => {
     const after = returnPart(before);
     assert.equal(after.parts[0].printStatus, 'READY');
     assert.equal(buildDashboardLanes([after]).readyToPrint.length, 1);
-  }
-});
-
-test('rollbackTransition reverts one failed part while preserving sibling part transitions', () => {
-  const before = {
-    ...makeProject([
-      { ...makePart('part-1'), printStatus: 'PRINTED' },
-      { ...makePart('part-2'), printStatus: 'PRINTED' },
-    ]),
-    state: 'READY_FOR_COLLECTION' as const,
-    archived: false,
-  };
-  const afterFirst = applyOptimisticPartTransition([before], {
-    projectId: before.id,
-    partId: 'part-1',
-    action: 'COLLECT_PART',
-    technicianName: 'Staff A',
-  })[0];
-  const afterBoth = applyOptimisticPartTransition([afterFirst], {
-    projectId: before.id,
-    partId: 'part-2',
-    action: 'COLLECT_PART',
-    technicianName: 'Staff A',
-  })[0];
-  assert.equal(afterBoth.state, 'CLOSED');
-
-  const rolledBack = rollbackTransition(afterBoth, before, 'part-2');
-  assert.equal(rolledBack.parts[0].printStatus, 'COLLECTED');
-  assert.equal(rolledBack.parts[1].printStatus, 'PRINTED');
-  assert.equal(rolledBack.state, 'PARTIALLY_COLLECTED');
-});
-
-test('rollbackFieldEdits restores failed fields without clobbering newer superseded edits', () => {
-  const current = { partName: 'Newer name', primaryBrand: 'Failed brand' };
-  const rolledBack = rollbackFieldEdits(
-    current,
-    { partName: 'Old name', primaryBrand: 'Old brand' },
-    new Set(['partName']),
-  );
-  assert.deepEqual(rolledBack, { partName: 'Newer name', primaryBrand: 'Old brand' });
-});
-
-test('failed verification preserves a newer name and price on the same part', () => {
-  const before = makeProject([{ ...makePart('a'), printStatus: 'DRAFT' }]);
-  const pending = applyOptimisticPartTransition([before], {
-    projectId: before.id,
-    partId: 'a',
-    action: 'VERIFY_PART',
-    technicianName: 'Desk',
-  })[0];
-  const edited = {
-    ...pending,
-    parts: [{ ...pending.parts[0], partName: 'Revised', primaryServiceCost: 42 }],
-  };
-  const restored = rollbackTransition(edited, before, 'a');
-  assert.equal(restored.parts[0].printStatus, 'DRAFT');
-  assert.equal(restored.parts[0].partName, 'Revised');
-  assert.equal(restored.parts[0].primaryServiceCost, 42);
-});
-
-test('default workspace stays on the current step until the project transition succeeds', async () => {
-  for (const [state, action, from, to] of [
-    ['REVIEW', 'COMPLETE_REVIEW', 'parts', 'quote'],
-    ['READY_FOR_PRINTING', 'MOVE_TO_PRINTING', 'quote', 'production'],
-    ['IN_PRODUCTION', 'MARK_READY_FOR_COLLECTION', 'production', 'collection'],
-  ] as const) {
-    let project: Project = { ...makeProject(), state };
-    const apply = () => {
-      [project] = applyProjectTransition([project], { projectId: project.id, action });
-    };
-    let rejectTransition!: () => void;
-    const pending = new Promise<{ data: { ok: boolean }[]; error: null }>((resolve) => {
-      rejectTransition = () => resolve({ data: [{ ok: false }], error: null });
-    });
-    const result = confirmProjectTransition(pending, apply);
-    assert.equal(getWorkspaceTabForState(project.state), from);
-    rejectTransition();
-    await result;
-    assert.equal(getWorkspaceTabForState(project.state), from);
-    await confirmProjectTransition(
-      Promise.resolve({ data: { ok: true }, error: { message: 'Failed' } }),
-      apply,
-    );
-    assert.equal(getWorkspaceTabForState(project.state), from);
-    await confirmProjectTransition(Promise.resolve({ data: [{ ok: true }], error: null }), apply);
-    assert.equal(getWorkspaceTabForState(project.state), to);
   }
 });

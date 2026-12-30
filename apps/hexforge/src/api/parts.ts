@@ -7,15 +7,10 @@ export const createPartRecord = (projectId: string, part: Part) =>
 export const createPartRecords = (parts: Array<Part & { projectId: string }>) =>
   supabase.from('parts').insert(parts);
 
-export const updatePartRecord = async (partId: string, updates: Partial<Part>) => {
-  const result = await supabase.from('parts').update(updates).eq('id', partId).select('id');
-  if (!result.error && (result.data?.length !== 1 || result.data[0].id !== partId))
-    return { error: { message: 'Part update was not confirmed. Reload the project.' } };
-  return result;
-};
+export const updatePartRecord = (partId: string, updates: Partial<Part>) =>
+  supabase.from('parts').update(updates).eq('id', partId);
 
-export const deletePartRecord = (partId: string) =>
-  supabase.from('parts').delete().eq('id', partId).select('id').single();
+export const deletePartRecord = (partId: string) => supabase.from('parts').delete().eq('id', partId);
 
 export const transitionPartRecord = (args: {
   projectId: string;

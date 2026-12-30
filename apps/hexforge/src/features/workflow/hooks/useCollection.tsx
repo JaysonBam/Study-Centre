@@ -4,7 +4,6 @@ import { useSettings } from '@/features/settings/context/SettingsContext';
 import { useStaffActionName } from '@/features/auth/hooks/useStaffActionName';
 import { useState } from 'react';
 import { useFeedback } from '@/shared/context/FeedbackProvider';
-import { collectParts } from '../model/collectParts';
 import { getStudentEmail, isCollectionBlocked } from '@/features/workflow/model/operations';
 import { createGmailDraft, GmailAuthError, requestGmailDraftAccess } from '@/api/gmail/client';
 import { renderEmailTemplate } from '@/features/gmail/model/emailTemplates';
@@ -81,12 +80,12 @@ export function useCollection(props: { project: Project; onReturnToProduction?: 
         await showMessage({ title: 'Part was not returned', messages: result.errors, tone: 'error' });
         return;
       }
-      onReturnToProduction?.();
       notify({
         title: 'Part queued for reprint',
         message: `${part.partName} is back in the normal printing queue.`,
         tone: 'success',
       });
+      onReturnToProduction?.();
     } finally {
       setCollectionAction(null);
     }
@@ -137,31 +136,26 @@ export function useCollection(props: { project: Project; onReturnToProduction?: 
       return;
     }
 
-    const uncollectedParts = printableCollectionParts.filter((part) => part.printStatus !== 'COLLECTED');
-    if (uncollectedParts.length === 0) return;
+    const staffName = await requestStaffName('collecting these parts');
+    if (!staffName) return;
 
     setCollectionAction('all');
+    let collectedCount = 0;
     try {
-      const staffName = await requestStaffName('collecting these parts');
-      if (!staffName) return;
-      const { confirmed: collectedCount, failures } = await collectParts(uncollectedParts, (partId) =>
-        transitionPartStatus({
-          projectId: project.id,
-          partId,
-          action: 'COLLECT_PART',
-          technicianName: staffName.trim(),
-        }),
-      );
-      if (failures.length) {
-        await showMessage({
-          title: 'Collection incomplete',
-          messages: [
-            `${collectedCount} of ${uncollectedParts.length} confirmed. Check these parts before retrying:`,
-            ...failures,
-          ],
-          tone: 'error',
-        });
-        return;
+      for (const part of printableCollectionParts) {
+        if (part.printStatus !== 'COLLECTED') {
+          const result = await transitionPartStatus({
+            projectId: project.id,
+            partId: part.id,
+            action: 'COLLECT_PART',
+            technicianName: staffName.trim(),
+          });
+          if (!result.ok) {
+            await showMessage({ title: 'Collection stopped', messages: result.errors, tone: 'error' });
+            return;
+          }
+          collectedCount += 1;
+        }
       }
       notify({
         title: 'Collection complete',

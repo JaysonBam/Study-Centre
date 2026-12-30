@@ -16,7 +16,7 @@ export function usePartReview(props: CheckpointReviewProps) {
 
   const { requestStaffName } = useStaffActionName();
 
-  const { confirm, notify, prompt, showMessage } = useFeedback();
+  const { notify, prompt, showMessage } = useFeedback();
 
   const [loading, setLoading] = useState(false);
 
@@ -95,37 +95,6 @@ export function usePartReview(props: CheckpointReviewProps) {
     const technicianName = await requestStaffName('completing review');
     if (!technicianName) return;
 
-    const priceChanges = project.parts.flatMap((part) => {
-      const { costs, changed, total } = reviewServiceCosts(
-        part,
-        getFilamentPrice,
-        providedFilamentPricePerGram,
-      );
-      return changed ? [{ part, costs, total }] : [];
-    });
-    if (
-      priceChanges.length &&
-      !(await confirm({
-        title: 'Apply current filament rates?',
-        message:
-          'These part costs will change before moving to Quote. Issued quotes keep their original amounts.',
-        messages: priceChanges.map(
-          ({ part, total }) =>
-            '#' +
-            part.partNumber +
-            ' ' +
-            part.partName +
-            ': R ' +
-            ((part.primaryServiceCost ?? 0) + (part.secondaryServiceCost ?? 0)).toFixed(2) +
-            ' to R ' +
-            total.toFixed(2),
-        ),
-        confirmLabel: 'Apply and continue',
-        cancelLabel: 'Keep reviewing',
-      }))
-    )
-      return;
-
     if (project.state !== 'INTAKE' && project.state !== 'REVIEW') {
       const reasonResult = await prompt({
         title: 'Reopen review',
@@ -162,7 +131,11 @@ export function usePartReview(props: CheckpointReviewProps) {
     }
 
     setAdvancing(true);
-    for (const { part, costs } of priceChanges) updatePart(project.id, part.id, costs);
+    // Keep report costs in sync using the existing save-before-transition path.
+    for (const part of project.parts) {
+      const { costs, changed } = reviewServiceCosts(part, getFilamentPrice, providedFilamentPricePerGram);
+      if (changed) updatePart(project.id, part.id, costs);
+    }
     const result = await transitionProjectState({
       projectId: project.id,
       action: 'COMPLETE_REVIEW',
@@ -175,12 +148,12 @@ export function usePartReview(props: CheckpointReviewProps) {
       return;
     }
 
-    onAdvanceFromLockedReview?.();
     if (result.warnings && result.warnings.length > 0) {
       await showMessage({ title: 'Moved with warnings', messages: result.warnings, tone: 'warning' });
     } else {
       notify({ title: 'Review complete', message: 'Project moved to Quote.', tone: 'success' });
     }
+    onAdvanceFromLockedReview?.();
   };
 
   const handleManualAdd = () => {

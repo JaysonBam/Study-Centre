@@ -39,7 +39,7 @@ export const ProjectTimeline = () => {
     getProject,
     projectsLoading,
     projectsLoadError,
-    patchProjectLocal,
+    updateProject,
     setProjectArchived,
     transitionProjectState,
   } = useProjects();
@@ -125,11 +125,11 @@ export const ProjectTimeline = () => {
       projectId: project.id,
       action: isReviving ? 'REOPEN_REVIEW' : 'CANCEL_PROJECT',
       technicianName: staffName,
-      reconcile: false,
     });
+    const saved = result.ok && (await setProjectArchived(project.id, !isReviving));
+    setArchivingProject(false);
 
     if (!result.ok) {
-      setArchivingProject(false);
       notify({
         title: isReviving ? 'Revive failed' : 'Archive failed',
         message: result.errors[0] || 'The project could not be updated.',
@@ -138,12 +138,10 @@ export const ProjectTimeline = () => {
       return;
     }
 
-    const archivedSaved = await setProjectArchived(project.id, !isReviving, { reconcile: isReviving });
-    setArchivingProject(false);
-    if (!archivedSaved) {
+    if (!saved) {
       notify({
-        title: isReviving ? 'Revive failed' : 'Archive failed',
-        message: 'The project state changed, but its archive flag could not be saved.',
+        title: 'Archive status was not saved',
+        message: 'The workflow state changed. Reload the project to check its archive status.',
         tone: 'error',
       });
       return;
@@ -333,7 +331,7 @@ export const ProjectTimeline = () => {
         project={project}
         open={openPanel === 'messages'}
         onClose={() => setOpenPanel(null)}
-        onProjectSynced={(updates) => patchProjectLocal(project.id, updates)}
+        onProjectSynced={(updates) => updateProject(project.id, updates)}
       />
     </div>
   );

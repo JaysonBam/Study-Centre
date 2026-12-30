@@ -10,20 +10,19 @@ export function AuthGuard({
   waitForReady,
 }: {
   children: ReactNode;
-  waitForReady?: () => Promise<unknown>;
+  waitForReady: () => Promise<unknown>;
 }) {
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
 
   useEffect(() => {
-    let active = true;
+    let generation = 0;
     clearGoogleProviderTokens();
     const subscription = subscribeToAuthChanges((_event, session) => {
+      const request = ++generation;
       if (!session) {
-        if (active) {
-          setAuthenticated(false);
-          setLoading(false);
-        }
+        setAuthenticated(false);
+        setLoading(false);
         resetGmailInbox();
         clearGoogleProviderTokens();
         void clearReadSnapshots();
@@ -31,21 +30,16 @@ export function AuthGuard({
       }
 
       const reveal = () => {
-        if (!active) return;
+        if (request !== generation) return;
         setAuthenticated(true);
         setLoading(false);
       };
 
-      const readyPromise = waitForReady?.();
-      if (readyPromise) {
-        void readyPromise.then(reveal, reveal);
-      } else {
-        reveal();
-      }
+      void waitForReady().then(reveal, reveal);
     });
 
     return () => {
-      active = false;
+      generation++;
       subscription.unsubscribe();
     };
   }, [waitForReady]);
