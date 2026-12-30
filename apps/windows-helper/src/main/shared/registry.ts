@@ -51,7 +51,7 @@ export class OpaqueRegistry {
   }
 
   registerFile(secret: string, file: RegisteredFile): string {
-    const signature = `${file.relativePath.toLocaleLowerCase()}\0${file.size}\0${file.modifiedMs}`;
+    const signature = `${file.projectKey}\0${file.relativePath.toLocaleLowerCase()}\0${file.size}\0${file.modifiedMs}`;
     const fileId = createHmac('sha256', secret).update(signature).digest('hex');
     this.files.set(fileId, file);
     return fileId;

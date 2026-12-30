@@ -1,5 +1,5 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { access, copyFile, mkdir, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { access, mkdir, open, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
@@ -41,7 +41,7 @@ export class CopyOperationManager {
       totalBytes,
     };
     this.operations.set(operation.operationId, operation);
-    void this.run(operation.operationId, sourcePath);
+    void this.run(operation.operationId, sourcePath, totalBytes);
     return { ...operation };
   }
 
@@ -55,7 +55,7 @@ export class CopyOperationManager {
     if (current) this.operations.set(operationId, { ...current, ...updates });
   }
 
-  private async run(operationId: string, sourcePath: string): Promise<void> {
+  private async run(operationId: string, sourcePath: string, totalBytes: number): Promise<void> {
     try {
       const config = this.configStore.get();
       const pickerOptions: Electron.OpenDialogOptions = {
@@ -75,6 +75,7 @@ export class CopyOperationManager {
       await mkdir(destinationDirectory, { recursive: true });
       await this.configStore.update({ lastCopyDestination: destinationDirectory });
       let destinationPath = path.join(destinationDirectory, path.basename(sourcePath));
+      let overwrite = false;
       let destinationExists = true;
       try {
         await access(destinationPath);
@@ -100,30 +101,48 @@ export class CopyOperationManager {
           this.update(operationId, { status: 'cancelled' });
           return;
         }
+        overwrite = choice.response === 0;
         if (choice.response === 1)
           destinationPath = await renamedDestination(destinationDirectory, path.basename(sourcePath));
       }
 
       this.update(operationId, { status: 'copying', destinationName: path.basename(destinationPath) });
-      const readStream = createReadStream(sourcePath);
-      readStream.on('data', (chunk) => {
-        const current = this.operations.get(operationId);
-        this.update(operationId, {
-          bytesCopied: Math.min(
-            (current?.bytesCopied ?? 0) + Buffer.byteLength(chunk),
-            current?.totalBytes ?? 0,
-          ),
+      if (overwrite) {
+        const [source, target] = await Promise.all([
+          stat(sourcePath, { bigint: true }),
+          stat(destinationPath, { bigint: true }),
+        ]);
+        if (source.dev === target.dev && source.ino === target.ino) {
+          throw new Error('Cannot overwrite the source file. Choose a renamed copy or another folder.');
+        }
+      }
+      // Replace an existing copy only after its successor has been written and verified.
+      const output = overwrite ? path.join(destinationDirectory, operationId + '.tmp') : destinationPath;
+      const destination = await open(output, 'wx');
+      try {
+        const readStream = createReadStream(sourcePath);
+        readStream.on('data', (chunk) => {
+          const current = this.operations.get(operationId);
+          this.update(operationId, {
+            bytesCopied: Math.min(
+              (current?.bytesCopied ?? 0) + Buffer.byteLength(chunk),
+              current?.totalBytes ?? 0,
+            ),
+          });
         });
-      });
-      await pipeline(readStream, createWriteStream(destinationPath, { flags: 'w' }));
-      const [sourceStats, destinationStats] = await Promise.all([stat(sourcePath), stat(destinationPath)]);
-      if (sourceStats.size !== destinationStats.size) {
-        throw new Error('The copied file size does not match the source file.');
+        await pipeline(readStream, destination.createWriteStream());
+        if ((await stat(output)).size !== totalBytes) {
+          throw new Error('The copied file size does not match the source file.');
+        }
+        if (overwrite) await rename(output, destinationPath);
+      } catch (error) {
+        await destination.close();
+        await rm(output, { force: true });
+        throw error;
       }
       this.update(operationId, {
         status: 'completed',
-        bytesCopied: sourceStats.size,
-        totalBytes: sourceStats.size,
+        bytesCopied: totalBytes,
         destinationName: path.basename(destinationPath),
       });
     } catch (error) {
@@ -134,10 +153,3 @@ export class CopyOperationManager {
     }
   }
 }
-
-// Kept exported for deterministic tests of the final verification path.
-export const copyAndVerify = async (sourcePath: string, destinationPath: string): Promise<void> => {
-  await copyFile(sourcePath, destinationPath);
-  const [sourceStats, destinationStats] = await Promise.all([stat(sourcePath), stat(destinationPath)]);
-  if (sourceStats.size !== destinationStats.size) throw new Error('Copied file size mismatch.');
-};
