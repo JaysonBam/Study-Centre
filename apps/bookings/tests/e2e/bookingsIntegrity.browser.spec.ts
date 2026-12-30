@@ -488,3 +488,41 @@ test('report refuses a duplicate booking across full pages even if the count sta
   await expect(page.getByText('Bookings changed during export. Please retry.')).toBeVisible()
   expect(orders).toEqual(['id.asc', 'id.asc'])
 })
+
+test('course deletion refuses a concurrent rename', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  await page.goto('/settings')
+  const course = page.locator('input[value="Course 1"]')
+  await expect(course).toBeEnabled()
+  await page.getByRole('row').filter({ has: course }).getByRole('button').click()
+  await db.exec("update courses set name = 'Other desk'")
+  await page.getByRole('button', { name: 'Save All Changes' }).click()
+  await expect(page.getByText(/Could not delete course/)).toBeVisible()
+  expect((await db.query('select name from courses')).rows).toEqual([{ name: 'Other desk' }])
+})
+
+test('retry after a rejected second course keeps the first ID without duplicating it', async ({ page, context }) => {
+  await prepareContext(context, accounts.admin)
+  let inserts = 0
+  await page.route('**/rest/v1/courses*', route => {
+    if (route.request().method() === 'POST' && ++inserts === 2)
+      return route.fulfill({ status: 403, json: { message: 'Second insert rejected' } })
+    return route.fallback()
+  })
+  await page.goto('/settings')
+  const name = page.getByPlaceholder('New Course Name')
+  for (const value of ['First', 'Second']) {
+    await name.fill(value)
+    await page.getByRole('row').filter({ has: name }).getByRole('button').click()
+  }
+  const save = page.getByRole('button', { name: 'Save All Changes' })
+  await save.click()
+  await expect(page.getByText(/Error saving settings/)).toBeVisible()
+  const first = (await db.query("select id from courses where name = 'First'")).rows[0]
+  await page.locator('input[value="First"]').fill('Changed')
+  await save.click()
+  await expect(page.getByText('All settings saved successfully')).toBeVisible()
+  expect(inserts).toBe(3)
+  expect((await db.query("select id from courses where name = 'Changed'")).rows).toEqual([first])
+  expect((await db.query('select name from courses order by id')).rows.map(row => row.name)).toEqual(['Course 1', 'Changed', 'Second'])
+})

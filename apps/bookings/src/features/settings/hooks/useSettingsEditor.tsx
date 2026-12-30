@@ -4,7 +4,7 @@ import {
   getRequiredTestingClock,
   saveSetting,
 } from '@/api/settings';
-import { listCourses, deleteCourses, updateCourse, createCourses } from '@/api/courses';
+import { listCourses, writeCourse, createCourses } from '@/api/courses';
 import { listRooms, writeRoom, createRooms } from '@/api/rooms';
 import { isBookingDate, isBookingTime } from '@/shared/lib/bookingEntry';
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -266,15 +266,15 @@ export function useSettingsEditor() {
         setDeletedRoomIds((current) => current.filter((other) => other !== id));
       }
 
-      if (deletedCourseIds.length) {
-        const { data: deleted, error } = await deleteCourses(deletedCourseIds);
-        if (error) throw error;
-        const deletedIds = new Set((deleted ?? []).map((row) => row.id));
-        const remainingCourseIds = deletedCourseIds.filter((id) => !deletedIds.has(id));
-        setDeletedCourseIds(remainingCourseIds);
-        if (remainingCourseIds.length > 0) {
-          throw new Error('Could not delete one or more courses. Check your permissions and try again.');
-        }
+      for (const id of deletedCourseIds) {
+        const previous = savedCourses.current.get(id)!;
+        const { data, error } = await writeCourse(previous);
+        if (error || data?.[0]?.id !== id)
+          throw new Error(
+            'Could not delete course "' + previous.name + '". Check for changes or permissions and reload.',
+          );
+        savedCourses.current.delete(id);
+        setDeletedCourseIds((current) => current.filter((other) => other !== id));
       }
 
       const newRooms = rooms.filter((r) => r.id < 0);
@@ -309,43 +309,27 @@ export function useSettingsEditor() {
       );
       if (failedRoomUpdate) throw failedRoomUpdate.reason;
 
-      if (newRooms.length) {
-        const insertPayloads = newRooms.map((row) => ({
-          name: row.name,
-          max_people: row.max_people ?? null,
-          min_people: row.min_people ?? null,
-          borrowable_items: parseBorrowable(row),
-          is_available: row.is_available ?? null,
-          ...(row.dynamic_labels ? { dynamic_labels: row.dynamic_labels } : {}),
-        }));
-        const { data: created, error } = await createRooms(insertPayloads);
+      for (const row of newRooms) {
+        const { data, error } = await createRooms([
+          {
+            name: row.name,
+            max_people: row.max_people ?? null,
+            min_people: row.min_people ?? null,
+            borrowable_items: parseBorrowable(row),
+            is_available: row.is_available ?? null,
+            ...(row.dynamic_labels ? { dynamic_labels: row.dynamic_labels } : {}),
+          },
+        ]);
         if (error) throw error;
-        const createdRows = (created ?? []) as RoomRow[];
-        if (
-          createdRows.length !== newRooms.length ||
-          createdRows.some((row) => !(row.id > 0) || savedRooms.current.has(row.id)) ||
-          new Set(createdRows.map((row) => row.id)).size !== createdRows.length
-        ) {
-          throw new Error('Could not create all new rooms.');
-        }
-        const tempToCreated = new Map<number, RoomRow>(
-          newRooms.map((row, index) => [row.id, createdRows[index]]),
-        );
-        for (const saved of createdRows) savedRooms.current.set(saved.id, saved);
-        setRooms((current) =>
-          current.map((row) => {
-            const saved = tempToCreated.get(row.id);
-            return saved ? { ...row, id: saved.id } : row;
-          }),
-        );
+        const saved = data?.[0] as RoomRow;
+        if (!saved || !(saved.id > 0) || savedRooms.current.has(saved.id))
+          throw new Error('Could not confirm the new room. Reload before retrying.');
+        savedRooms.current.set(saved.id, saved);
+        setRooms((current) => current.map((room) => (room.id === row.id ? saved : room)));
         setBorrowableInputs((current) => {
-          const next = { ...current };
-          for (const [tempId, saved] of tempToCreated) {
-            if (tempId in next) {
-              next[saved.id] = next[tempId];
-              delete next[tempId];
-            }
-          }
+          if (!(row.id in current)) return current;
+          const next = { ...current, [saved.id]: current[row.id] };
+          delete next[row.id];
           return next;
         });
       }
@@ -357,7 +341,7 @@ export function useSettingsEditor() {
         existingCourses.map(async (course) => {
           const previous = savedCourses.current.get(course.id)!;
           if (previous.name === course.name && previous.color_hex === course.color_hex) return;
-          const { data: updated, error } = await updateCourse(course, previous);
+          const { data: updated, error } = await writeCourse(previous, course);
           if (error) throw error;
           if (updated?.length !== 1 || updated[0].id !== course.id) {
             throw new Error(`Could not update course "${course.name}".`);
@@ -370,29 +354,16 @@ export function useSettingsEditor() {
       );
       if (failedCourseUpdate) throw failedCourseUpdate.reason;
 
-      if (newCourses.length) {
-        const { data: created, error } = await createCourses(
-          newCourses.map((c) => ({ name: c.name, color_hex: c.color_hex ?? null })),
-        );
+      for (const course of newCourses) {
+        const { data, error } = await createCourses([
+          { name: course.name, color_hex: course.color_hex ?? null },
+        ]);
         if (error) throw error;
-        const createdRows = (created ?? []) as CourseRow[];
-        if (
-          createdRows.length !== newCourses.length ||
-          createdRows.some((row) => !(row.id > 0) || savedCourses.current.has(row.id)) ||
-          new Set(createdRows.map((row) => row.id)).size !== createdRows.length
-        ) {
-          throw new Error('Could not create all new courses.');
-        }
-        const tempToCreated = new Map<number, CourseRow>(
-          newCourses.map((row, index) => [row.id, createdRows[index]]),
-        );
-        for (const saved of createdRows) savedCourses.current.set(saved.id, saved);
-        setCourses((current) =>
-          current.map((row) => {
-            const saved = tempToCreated.get(row.id);
-            return saved ? { ...row, id: saved.id } : row;
-          }),
-        );
+        const saved = data?.[0] as CourseRow;
+        if (!saved || !(saved.id > 0) || savedCourses.current.has(saved.id))
+          throw new Error('Could not confirm the new course. Reload before retrying.');
+        savedCourses.current.set(saved.id, saved);
+        setCourses((current) => current.map((item) => (item.id === course.id ? saved : item)));
       }
 
       for (const [key, value] of Object.entries({

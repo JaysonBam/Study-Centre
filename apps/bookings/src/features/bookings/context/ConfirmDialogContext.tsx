@@ -47,13 +47,7 @@ export const ConfirmDialogProvider: React.FC<{ children: ReactNode }> = ({ child
   return (
     <ConfirmDialogContext.Provider value={{ confirm }}>
       {children}
-      <Dialog
-        transitionDuration={{ exit: 0 }}
-        open={open}
-        onClose={() => handleClose(false)}
-        maxWidth="sm"
-        fullWidth
-      >
+      <Dialog open={open} onClose={() => handleClose(false)} maxWidth="sm" fullWidth>
         <DialogTitle>{options.title || 'Confirm'}</DialogTitle>
         <DialogContent>
           <Typography>{options.description || 'Are you sure?'}</Typography>

@@ -7,21 +7,19 @@ export const listCourseNames = () => apiResult(supabase.from('courses').select('
 
 export const listCourses = () => apiResult(supabase.from('courses').select('*'));
 
-export const deleteCourses = (id: readonly (string | number)[]) =>
-  apiResult(supabase.from('courses').delete().in('id', id).select('id'));
-
 type Course = { id: number; name: string; color_hex?: string | null };
 
-export function updateCourse(course: Course, previous: Course) {
-  const rename = course.name !== previous.name;
-  const recolor = course.color_hex !== previous.color_hex;
-  let query = supabase
-    .from('courses')
-    .update({
-      ...(rename && { name: course.name }),
-      ...(recolor && { color_hex: course.color_hex ?? null }),
-    })
-    .eq('id', course.id);
+export function writeCourse(previous: Course, course?: Course) {
+  const rename = !course || course.name !== previous.name;
+  const recolor = !course || course.color_hex !== previous.color_hex;
+  const table = supabase.from('courses');
+  const mutation = course
+    ? table.update({
+        ...(rename && { name: course.name }),
+        ...(recolor && { color_hex: course.color_hex ?? null }),
+      })
+    : table.delete();
+  let query = mutation.eq('id', previous.id);
   if (rename) query = query.eq('name', previous.name);
   if (recolor)
     query =

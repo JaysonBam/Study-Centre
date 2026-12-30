@@ -232,7 +232,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
                   <Box display="flex" gap={1} alignItems="flex-start">
                     <TextField
                       select
-                      SelectProps={{ MenuProps: { transitionDuration: 0 } }}
                       fullWidth
                       label="Room"
                       value={roomId}
@@ -358,7 +357,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
                     error={!!errors.duration}
                     helperText={errors.duration}
                     SelectProps={{
-                      MenuProps: { transitionDuration: 0 },
                       renderValue: (val: unknown) => {
                         if (!val) return '';
                         const d = Number(val);
@@ -406,7 +404,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
               <FormControl fullWidth error={!!errors.selectedCourseId}>
                 <InputLabel id="booking-course-label">Course</InputLabel>
                 <Select
-                  MenuProps={{ transitionDuration: 0 }}
                   labelId="booking-course-label"
                   value={selectedCourseId}
                   onChange={(e) => {
@@ -496,7 +493,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
             <Box flexGrow={1} display="flex" gap={1}>
               <TextField
                 select
-                SelectProps={{ MenuProps: { transitionDuration: 0 } }}
                 size="small"
                 label="Extend"
                 value={selectedExtension}
@@ -511,7 +507,6 @@ export const BookingPanel: React.FC<BookingPanelProps> = (props) => {
               </TextField>
               <TextField
                 select
-                SelectProps={{ MenuProps: { transitionDuration: 0 } }}
                 size="small"
                 label="State"
                 value={selectedState}
