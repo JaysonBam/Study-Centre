@@ -139,7 +139,7 @@ left join lateral (
     pr.outcome as latest_outcome
   from public.print_runs pr
   where pr.part_id = prt.id
-  order by pr.started_at desc
+  order by pr.started_at desc, pr.id desc
   limit 1
 ) lr on true
 where p.archived = false

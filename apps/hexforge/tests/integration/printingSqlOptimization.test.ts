@@ -337,3 +337,13 @@ test('global_queue_parts preserves security_invoker, returns latest print run pe
   assert.equal(queue.rows.length, 50);
   assert.ok(queue.rows.every((row) => row.latest_machine_name === 'Bambu-2' && row.latest_outcome === 'PRINTED'));
 });
+
+test('simultaneous print runs use the most recently inserted run', async () => {
+  const { rows: [run] } = await db.query(`
+    insert into public.print_runs (part_id, project_id, machine_name, started_by, started_at)
+    select part_id, project_id, 'Replacement', 'Fixture', latest_started_at
+    from public.global_queue_parts limit 1 returning id, part_id
+  `);
+  const latest = await db.query('select latest_run_id from public.global_queue_parts where part_id = $1', [run.part_id]);
+  assert.equal(latest.rows[0].latest_run_id, run.id);
+});
