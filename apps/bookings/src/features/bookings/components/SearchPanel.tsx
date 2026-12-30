@@ -246,5 +246,3 @@ export const SearchPanel: React.FC<SearchPanelProps> = ({
     </StyledSearchPanel>
   );
 };
-
-export default SearchPanel;

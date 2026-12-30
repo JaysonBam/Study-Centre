@@ -1,5 +1,5 @@
 import { getSession, signOut, signInWithGoogle } from '@/api/auth';
-import { getLoginProfile, completeProfileLogin } from '@/api/profiles';
+import { getLoginProfile, updateProfile } from '@/api/profiles';
 import { Box, Button, Container, Paper, Typography, Stack, Alert, Link } from '@mui/material';
 import GoogleColorIcon from './GoogleIcon';
 import { useTheme } from '@mui/material/styles';
@@ -51,7 +51,7 @@ export default function LoginPage() {
           profile_url: user.user_metadata.avatar_url || user.user_metadata.picture,
         };
 
-        const { error: updateError } = await completeProfileLogin(
+        const { error: updateError } = await updateProfile(
           email,
           profile.status === 'pending' ? { ...updates, id: user.id, status: 'active' } : updates,
         );
@@ -114,7 +114,6 @@ export default function LoginPage() {
                     scopes: 'openid email profile',
                   });
                 } catch (err) {
-                  // eslint-disable-next-line no-console
                   console.error('Google sign-in error', err);
                   setErrorMsg('Failed to initiate Google sign-in');
                   setLoading(false);

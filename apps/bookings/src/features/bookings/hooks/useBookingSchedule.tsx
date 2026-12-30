@@ -9,7 +9,7 @@ import { getOperationHours } from '@/api/settings';
 import { listCourseChoices } from '@/api/courses';
 import { listBookableRooms } from '@/api/rooms';
 import { useState, useEffect, useRef, SyntheticEvent, useCallback } from 'react';
-import timeLib from '@/shared/lib/time';
+import { getTime } from '@/shared/lib/time';
 import { TopToolbar } from '../components/TopToolbar';
 import { useConfirm } from '../context/ConfirmDialogContext';
 import { format, parseISO, differenceInMinutes, isSameDay } from 'date-fns';
@@ -68,7 +68,7 @@ export function useBookingSchedule() {
   useEffect(() => {
     (async () => {
       try {
-        const t = await timeLib.getTime();
+        const t = await getTime();
         setSelectedDate(t);
       } catch (e) {}
     })();
@@ -126,7 +126,7 @@ export function useBookingSchedule() {
   };
 
   const handleBookClick = useCallback(async () => {
-    const now = await timeLib.getTime();
+    const now = await getTime();
 
     const { data: settings } = await getOperationHours();
 
@@ -212,7 +212,7 @@ export function useBookingSchedule() {
       const startTime = format(parseISO(`${booking.booking_day}T${booking.start_time}`), 'HH:mm');
       const endTime = format(parseISO(`${booking.booking_day}T${booking.end_time}`), 'HH:mm');
 
-      const now = await timeLib.getTime();
+      const now = await getTime();
       const m = now.getMinutes();
       const roundedM = Math.round(m / 30) * 30;
       now.setMinutes(roundedM);
@@ -222,7 +222,7 @@ export function useBookingSchedule() {
       const bookingStart = parseISO(`${booking.booking_day}T${booking.start_time}`);
       const bookingEnd = parseISO(`${booking.booking_day}T${booking.end_time}`);
 
-      const exactNow = await timeLib.getTime();
+      const exactNow = await getTime();
 
       if (action === 'activate') {
         const confirmed = await confirm({

@@ -2,7 +2,6 @@ import React, { createContext, useContext, useState } from 'react';
 
 type LayoutContextType = {
   open: boolean;
-  mobileOpen: boolean;
   drawerWidth: number;
   headerContent: React.ReactNode;
   onToggle: () => void;
@@ -11,24 +10,15 @@ type LayoutContextType = {
 
 const LayoutContext = createContext<LayoutContextType | undefined>(undefined);
 
-export function LayoutProvider({
-  children,
-  initialOpen = false,
-  initialDrawerWidth = 280,
-}: {
-  children: React.ReactNode;
-  initialOpen?: boolean;
-  initialDrawerWidth?: number;
-}) {
-  const [open, setOpen] = useState(initialOpen);
+export function LayoutProvider({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
   const [headerContent, setHeaderContent] = useState<React.ReactNode>(null);
 
   const onToggle = () => setOpen((s) => !s);
 
   const value: LayoutContextType = {
     open,
-    mobileOpen: false,
-    drawerWidth: initialDrawerWidth,
+    drawerWidth: 280,
     headerContent,
     onToggle,
     setHeaderContent,
@@ -42,5 +32,3 @@ export function useLayout() {
   if (!ctx) throw new Error('useLayout must be used within LayoutProvider');
   return ctx;
 }
-
-export default LayoutContext;

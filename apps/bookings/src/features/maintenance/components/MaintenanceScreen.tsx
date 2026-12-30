@@ -1,4 +1,4 @@
-import { listRoomMaintenance, updateRoomLabels } from '@/api/rooms';
+import { listRoomMaintenance, updateRoom } from '@/api/rooms';
 import { useEffect, useState } from 'react';
 import {
   Box,
@@ -94,7 +94,7 @@ export default function MaintenancePage() {
     setRooms(rooms.map((r) => (r.id === roomId ? { ...r, dynamic_labels: newLabels } : r)));
 
     try {
-      const { error } = await updateRoomLabels(roomId, { dynamic_labels: newLabels });
+      const { error } = await updateRoom(roomId, { dynamic_labels: newLabels });
 
       if (error) throw error;
     } catch (error) {

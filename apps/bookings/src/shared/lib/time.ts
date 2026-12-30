@@ -1,4 +1,4 @@
-import { getTestingClock as fetchTestingClock, saveTestingClock } from '@/api/settings';
+import { getTestingClock as fetchTestingClock } from '@/api/settings';
 export type TestingClock = {
   enabled: boolean;
   date?: string; // YYYY-MM-DD
@@ -19,10 +19,6 @@ export async function getTestingClock(): Promise<TestingClock | null> {
   }
 }
 
-export async function setTestingClock(payload: TestingClock) {
-  await saveTestingClock({ key: 'testing_clock', value: payload });
-}
-
 export async function getTime(): Promise<Date> {
   const tc = await getTestingClock();
   if (tc?.enabled) {
@@ -40,9 +36,3 @@ export async function getTime(): Promise<Date> {
   }
   return new Date();
 }
-
-export default {
-  getTime,
-  getTestingClock,
-  setTestingClock,
-};

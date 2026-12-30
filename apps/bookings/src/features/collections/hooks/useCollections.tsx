@@ -44,6 +44,8 @@ export function useCollections() {
 
   const collectionSubmittingRef = useRef(false);
 
+  const projectRequestIdRef = useRef(0);
+
   const [boardItems, setBoardItems] = useState<HexForgeCollectionBoardItem[]>([]);
 
   const [boardLoading, setBoardLoading] = useState(true);
@@ -108,7 +110,9 @@ export function useCollections() {
     setMatches((current) =>
       current.map((item) => (item.project_code === updatedItem.project_code ? updatedItem : item)),
     );
-    setProject(updatedProject);
+    setProject((current) =>
+      current?.project_code === updatedProject.project_code ? updatedProject : current,
+    );
   }, []);
 
   const loadBoard = useCallback(async () => {
@@ -157,10 +161,14 @@ export function useCollections() {
         return;
       }
 
+      const requestId = ++projectRequestIdRef.current;
       setMatches([]);
       setActiveProjectCode(code);
+      setPendingCollectionPartIds([]);
+      setImagePreviewPart(null);
       const cached = projectCacheRef.current.get(code);
       if (cached) {
+        setProjectLoading(false);
         setProject(cached);
         return;
       }
@@ -169,14 +177,18 @@ export function useCollections() {
       setProjectLoading(true);
       try {
         const data = await fetchHexForgeCollectionProject(code);
+        if (projectRequestIdRef.current !== requestId) return;
         projectCacheRef.current.set(code, data);
         setProject(data);
       } catch (error) {
         console.error('Failed to load HexForge collection project:', error);
+        if (projectRequestIdRef.current !== requestId) return;
         setActiveProjectCode(null);
         showToast(error instanceof Error ? error.message : 'Project not found.', 'error');
       } finally {
-        setProjectLoading(false);
+        if (projectRequestIdRef.current === requestId) {
+          setProjectLoading(false);
+        }
       }
     },
     [showToast],
@@ -236,8 +248,10 @@ export function useCollections() {
 
   const closeProject = () => {
     if (collectingPartIds.length > 0 || receiptSaving) return;
+    projectRequestIdRef.current += 1;
     setActiveProjectCode(null);
     setProject(null);
+    setProjectLoading(false);
     setPendingCollectionPartIds([]);
     setImagePreviewPart(null);
     focusScanner();

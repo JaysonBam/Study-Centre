@@ -158,5 +158,3 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     </Box>
   );
 };
-
-export default TopToolbar;

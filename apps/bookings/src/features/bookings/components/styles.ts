@@ -1,5 +1,5 @@
 import { styled } from '@mui/material/styles';
-import { TableCell, TableContainer, Box, Paper, Toolbar } from '@mui/material';
+import { TableCell, TableContainer, Box, Paper } from '@mui/material';
 
 export const StyledPageContainer = styled(Box)(({ theme }) => ({
   display: 'flex',
@@ -117,14 +117,6 @@ export const StyledBookingCell = styled(TableCell, {
   }),
 }));
 
-export const StyledToolbar = styled(Toolbar)(({ theme }) => ({
-  borderBottom: `1px solid ${theme.palette.divider}`,
-  backgroundColor: theme.palette.background.paper,
-  justifyContent: 'space-between',
-  padding: theme.spacing(1, 2),
-  minHeight: '64px',
-}));
-
 export const StyledSearchPanel = styled(Paper, {
   shouldForwardProp: (prop) => prop !== 'isOpen',
 })<{ isOpen: boolean }>(({ theme, isOpen }) => ({
@@ -136,11 +128,4 @@ export const StyledSearchPanel = styled(Paper, {
   display: 'flex',
   flexDirection: 'column',
   whiteSpace: 'nowrap',
-}));
-
-export const StyledBookingPanelContents = styled(Box)(({ theme }) => ({
-  padding: theme.spacing(2),
-  display: 'flex',
-  flexDirection: 'column',
-  gap: theme.spacing(2),
 }));

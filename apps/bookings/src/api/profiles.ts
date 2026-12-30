@@ -15,17 +15,11 @@ export const listProfiles = () => apiResult(supabase.from('profiles').select('*'
 export const setAccessExpiry = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('set_profile_access_expiry', parameters));
 
-export const updateProfilePermission = (email: string, updates: Record<string, unknown>) =>
+export const updateProfile = (email: string, updates: Record<string, unknown>) =>
   apiResult(supabase.from('profiles').update(updates).eq('email', email).select('email').single());
 
 export const deleteProfile = (email: string) =>
   apiResult(supabase.from('profiles').delete().eq('email', email).select('email'));
 
-export const addProfileAccess = (parameters: Record<string, unknown>) =>
-  apiResult(supabase.rpc('set_profile_access_expiry', parameters));
-
 export const getLoginProfile = (email: string) =>
   apiResult(supabase.from('profiles').select('*').eq('email', email).single());
-
-export const completeProfileLogin = (email: string, updates: Record<string, unknown>) =>
-  apiResult(supabase.from('profiles').update(updates).eq('email', email).select('email').single());

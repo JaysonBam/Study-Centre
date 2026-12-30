@@ -40,6 +40,72 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
           await asAccount(db, caller, 'select public.increment_bug_upvotes($1)', [body.bug_id])
           return route.fulfill({ json: null })
         }
+        if (name === 'save_booking_with_reclaim') {
+          const { rows } = await asAccount(
+            db,
+            caller,
+            'select public.save_booking_with_reclaim($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) as result',
+            [
+              body.p_booking_id ?? null,
+              body.p_room_id,
+              body.p_course_id ?? null,
+              body.p_course_name ?? null,
+              body.p_booking_day,
+              body.p_start_time,
+              body.p_end_time,
+              body.p_student_numbers ?? null,
+              body.p_borrowed_items ?? [],
+              body.p_booked_by,
+              body.p_state,
+              body.p_reclaim_ids ?? null,
+              body.p_reclaim_now ?? null,
+              JSON.stringify(body.p_expected ?? null),
+            ],
+          )
+          return route.fulfill({ json: rows[0]?.result ?? null })
+        }
+        if (name === 'extend_booking') {
+          const { rows } = await asAccount(
+            db,
+            caller,
+            'select public.extend_booking($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) as result',
+            [
+              body.p_booking_id,
+              body.p_room_id,
+              body.p_course_id ?? null,
+              body.p_course_name ?? null,
+              body.p_booking_day,
+              body.p_start_time,
+              body.p_end_time,
+              body.p_extended_end_time,
+              body.p_student_numbers ?? null,
+              body.p_borrowed_items ?? [],
+              body.p_booked_by,
+              JSON.stringify(body.p_expected),
+              body.p_reclaim_ids ?? null,
+              body.p_reclaim_now ?? null,
+            ],
+          )
+          return route.fulfill({ json: rows[0]?.result ?? null })
+        }
+        if (name === 'extend_booking_group') {
+          const { rows } = await asAccount(
+            db,
+            caller,
+            'select public.extend_booking_group($1,$2,$3,$4,$5,$6,$7,$8) as result',
+            [
+              body.p_bulk_booking_id,
+              body.p_new_bulk_booking_id,
+              body.p_end_time,
+              body.p_extended_end_time,
+              body.p_booked_by,
+              body.p_course_id ?? null,
+              body.p_course_name ?? null,
+              body.p_student_numbers ?? null,
+            ],
+          )
+          return route.fulfill({ json: rows[0]?.result ?? null })
+        }
         if (name !== 'set_profile_access_expiry') throw new Error(`Unexpected RPC ${name}`)
         await asAccount(db, caller, 'select public.set_profile_access_expiry($1,$2,$3)', [body.target_email, body.duration_hours, body.add_user ?? false])
         return route.fulfill({ json: null })
@@ -78,7 +144,11 @@ export async function prepareBookingContext(context: BrowserContext, db: Databas
           values.push(value && typeof value === 'object' && !Array.isArray(value) ? JSON.stringify(value) : value)
           return `$${values.length}`
         }).join(',') + ')')
-        const upsert = table === 'settings' && url.searchParams.has('on_conflict') ? ' on conflict(key) do update set value=excluded.value' : ''
+        const upsert =
+          table === 'settings' &&
+          (url.searchParams.has('on_conflict') || request.headers().prefer?.includes('resolution=merge-duplicates'))
+            ? ' on conflict(key) do update set value=excluded.value'
+            : ''
         sql = `insert into public.${table} (${columns.join(',')}) values ${tuples.join(',')}${upsert} returning *`
       }
       if (request.method() === 'GET' && url.searchParams.has('order')) {

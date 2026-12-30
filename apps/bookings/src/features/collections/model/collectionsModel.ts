@@ -54,7 +54,5 @@ export const formatPrintStatus = (status: string) => {
 export const collectionStatusLabel = (part: HexForgeCollectionPart) => {
   if (isCollectedPart(part)) return 'Collected';
   if (canCollectPart(part)) return 'Ready to collect';
-  return part.print_status === 'POST_PROCESSING'
-    ? 'Printed'
-    : part.print_status_label || formatPrintStatus(part.print_status);
+  return part.print_status_label || formatPrintStatus(part.print_status);
 };

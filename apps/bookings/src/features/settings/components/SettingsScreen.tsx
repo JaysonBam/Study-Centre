@@ -116,22 +116,8 @@ export default function SettingsPage() {
               </Box>
               <Divider sx={{ mb: 2 }} />
               <Stack direction="row" spacing={2} alignItems="center">
-                <TimeInput
-                  label="Start Time"
-                  value={opStart}
-                  onChange={setOpStart}
-                  InputLabelProps={{ shrink: true }}
-                  fullWidth
-                  size="small"
-                />
-                <TimeInput
-                  label="End Time"
-                  value={opEnd}
-                  onChange={setOpEnd}
-                  InputLabelProps={{ shrink: true }}
-                  fullWidth
-                  size="small"
-                />
+                <TimeInput label="Start Time" value={opStart} onChange={setOpStart} fullWidth size="small" />
+                <TimeInput label="End Time" value={opEnd} onChange={setOpEnd} fullWidth size="small" />
               </Stack>
               <Divider sx={{ my: 2 }} />
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
@@ -148,7 +134,6 @@ export default function SettingsPage() {
                     label="Saturday Start"
                     value={satStart}
                     onChange={setSatStart}
-                    InputLabelProps={{ shrink: true }}
                     fullWidth
                     size="small"
                   />
@@ -156,7 +141,6 @@ export default function SettingsPage() {
                     label="Saturday End"
                     value={satEnd}
                     onChange={setSatEnd}
-                    InputLabelProps={{ shrink: true }}
                     fullWidth
                     size="small"
                   />
@@ -190,7 +174,6 @@ export default function SettingsPage() {
                     label="Test Time"
                     value={testingTime}
                     onChange={setTestingTime}
-                    InputLabelProps={{ shrink: true }}
                     disabled={!testingEnabled}
                     fullWidth
                     size="small"
