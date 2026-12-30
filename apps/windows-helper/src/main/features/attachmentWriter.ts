@@ -1,9 +1,9 @@
 import { createWriteStream, type ReadStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { realpath, rename, rm, stat } from 'node:fs/promises';
+import { lstat, realpath, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { Readable } from 'node:stream';
 import type { AttachmentSaveResult } from '@study-centre/contracts/helper';
 import { isPathWithinRoot, sanitizeWindowsComponent } from './folders.js';
 
@@ -20,12 +20,26 @@ const nextAvailableFilename = async (folderPath: string, filename: string): Prom
   const base = path.basename(filename, extension);
   for (let index = 2; index <= 999; index += 1) {
     const candidate = `${base} (${index})${extension}`;
-    const exists = await stat(path.join(folderPath, candidate))
+    const exists = await lstat(path.join(folderPath, candidate))
       .then(() => true)
       .catch(() => false);
     if (!exists) return candidate;
   }
   throw new Error('ATTACHMENT_NAME_EXHAUSTED');
+};
+
+const createByteLimiter = (maxBytes: number) => {
+  let seen = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      seen += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+      if (seen > maxBytes) {
+        callback(new Error('ATTACHMENT_SIZE_MISMATCH'));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
 };
 
 export const saveProjectAttachment = async (args: {
@@ -46,8 +60,8 @@ export const saveProjectAttachment = async (args: {
   const originalFilename = safeFilename(args.filename);
   let destinationFilename = originalFilename;
   let status: AttachmentSaveResult['status'] = 'saved';
-  const existing = await stat(path.join(canonicalFolder, originalFilename)).catch(() => null);
-  if (existing?.isFile() && existing.size === args.expectedSize) {
+  const existing = await lstat(path.join(canonicalFolder, originalFilename)).catch(() => null);
+  if (existing && !existing.isSymbolicLink() && existing.isFile() && existing.size === args.expectedSize) {
     args.stream.resume();
     return {
       status: 'skipped',
@@ -69,7 +83,11 @@ export const saveProjectAttachment = async (args: {
     throw new Error('ATTACHMENT_OUTSIDE_PROJECT');
   }
   try {
-    await pipeline(args.stream, createWriteStream(temporaryPath, { flags: 'wx' }));
+    await pipeline(
+      args.stream,
+      createByteLimiter(args.expectedSize),
+      createWriteStream(temporaryPath, { flags: 'wx' }),
+    );
     const written = await stat(temporaryPath);
     if (written.size !== args.expectedSize) throw new Error('ATTACHMENT_SIZE_MISMATCH');
     await rename(temporaryPath, destinationPath);

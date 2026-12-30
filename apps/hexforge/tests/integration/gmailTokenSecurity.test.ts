@@ -45,6 +45,36 @@ test('Gmail proxy rejects arbitrary hosts, paths, methods, parameters, and overs
   assert.equal(classifyGmailProxyRequest('/messages?maxResults=100&q=x&access_token=secret', 'GET'), null);
   assert.equal(classifyGmailProxyRequest(`/messages?maxResults=100&q=${'x'.repeat(1501)}`, 'GET'), null);
   assert.equal(classifyGmailProxyRequest('/messages/a/attachments/../../profile', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/../../../profile', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/../../../../messages/send', 'POST'), null);
+  assert.equal(classifyGmailProxyRequest('/messages/a/attachments/../../../profile', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/threads/%2e%2e/profile', 'GET'), null);
+  assert.equal(classifyGmailProxyRequest('/\\attacker.example/profile', 'GET'), null);
+});
+
+test('Gmail proxy forwards only the canonical validated path and safeReturnPath blocks open redirects', async () => {
+  const proxySource = read('services/printing/supabase/functions/gmail-proxy/index.ts');
+  assert.match(proxySource, /gmail\/v1\/users\/me\$\{allowed\.path\}/);
+
+  const callbackSource = read('services/printing/supabase/functions/gmail-oauth-callback/index.ts');
+  assert.match(callbackSource, /safeReturnPath\(/);
+
+  const { safeReturnPath } = await import('../../../../services/printing/supabase/functions/_shared/security.ts');
+  assert.equal(safeReturnPath('/projects/ABC12?tab=quote'), '/projects/ABC12?tab=quote');
+  for (const unsafe of [
+    '/\\evil.example/phish',
+    '//evil.example/phish',
+    '/projects/..//evil.example/phish',
+    '/projects/../..///evil.example/phish',
+    '/Auth-Callback?code=1',
+    '/\n//evil.example',
+    '/projects/ok\r\nSet-Cookie: a=b',
+  ]) {
+    const normalized = safeReturnPath(unsafe);
+    assert.equal(normalized, '/', `Expected ${JSON.stringify(unsafe)} to fall back to /`);
+    const callbackUrl = new URL(normalized, 'https://hexforge.example');
+    assert.equal(callbackUrl.origin, 'https://hexforge.example');
+  }
 });
 
 test('Spam inclusion accepts one boolean only on thread listing and retains old request support', () => {

@@ -254,21 +254,27 @@ export class LocalApiServer {
     this.idempotencyCache.set(key, { status, payload, expiresAt: Date.now() + 10 * 60_000 });
   }
 
-  private async validateRegisteredFile(fileId: string) {
+  private async validateRegisteredFile(fileId: string, workflowFolders: WorkflowFolderPaths) {
     const registeredFile = this.dependencies.registry.getFile(fileId);
     if (!registeredFile) return null;
     const project = this.dependencies.registry.getProject(registeredFile.projectKey);
     if (!project) return null;
-    const canonicalProject = await realpath(project.absolutePath);
-    const canonicalFile = await realpath(registeredFile.absolutePath);
-    const currentStats = await stat(canonicalFile);
-    if (
-      !isPathWithinRoot(canonicalProject, canonicalFile) ||
-      currentStats.size !== registeredFile.size ||
-      currentStats.mtimeMs !== registeredFile.modifiedMs
-    )
+    try {
+      const canonicalRoot = await realpath(workflowFolders[project.workflowFolder]);
+      const canonicalProject = await realpath(project.absolutePath);
+      const canonicalFile = await realpath(registeredFile.absolutePath);
+      const currentStats = await stat(canonicalFile);
+      if (
+        !isPathWithinRoot(canonicalRoot, canonicalProject) ||
+        !isPathWithinRoot(canonicalProject, canonicalFile) ||
+        currentStats.size !== registeredFile.size ||
+        currentStats.mtimeMs !== registeredFile.modifiedMs
+      )
+        return null;
+      return { ...registeredFile, absolutePath: canonicalFile, stats: currentStats };
+    } catch {
       return null;
-    return { ...registeredFile, absolutePath: canonicalFile, stats: currentStats };
+    }
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -293,7 +299,13 @@ export class LocalApiServer {
       return;
     }
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      sendJson(response, 400, errorPayload('INVALID_PATH', 'The request path is malformed.'));
+      return;
+    }
     const config = this.dependencies.configStore.get();
 
     if (request.method === 'GET' && pathname === '/v1/health') {
@@ -364,7 +376,17 @@ export class LocalApiServer {
       if (typeof body.candidateId === 'string') {
         const candidate = this.dependencies.registry.consumeCandidate(body.candidateId);
         const candidateRoot = candidate ? workflowFolders[candidate.workflowFolder] : null;
-        if (!candidate || !candidateRoot || !isPathWithinRoot(candidateRoot, candidate.absolutePath)) {
+        let canonicalCandidatePath: string | null = null;
+        if (candidate && candidateRoot) {
+          try {
+            const canonicalRoot = await realpath(candidateRoot);
+            const canonicalPath = await realpath(candidate.absolutePath);
+            if (isPathWithinRoot(canonicalRoot, canonicalPath)) canonicalCandidatePath = canonicalPath;
+          } catch {
+            canonicalCandidatePath = null;
+          }
+        }
+        if (!candidate || !canonicalCandidatePath) {
           sendJson(
             response,
             404,
@@ -376,7 +398,7 @@ export class LocalApiServer {
           response,
           200,
           projectResolution(
-            { ...candidate, score: 0, studentNumberMatch: false },
+            { ...candidate, absolutePath: canonicalCandidatePath, score: 0, studentNumberMatch: false },
             body.project,
             this.dependencies.registry,
             'matched',
@@ -598,7 +620,7 @@ export class LocalApiServer {
 
     const contentMatch = pathname.match(/^\/v1\/files\/([0-9a-f]{64})\/content$/i);
     if (request.method === 'GET' && contentMatch) {
-      const file = await this.validateRegisteredFile(contentMatch[1]);
+      const file = await this.validateRegisteredFile(contentMatch[1], workflowFolders);
       if (!file) {
         sendJson(
           response,
@@ -614,7 +636,11 @@ export class LocalApiServer {
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'no-store',
       });
-      createReadStream(file.absolutePath).pipe(response);
+      const stream = createReadStream(file.absolutePath);
+      stream.on('error', () => {
+        if (!response.destroyed) response.destroy();
+      });
+      stream.pipe(response);
       return;
     }
 
@@ -633,7 +659,7 @@ export class LocalApiServer {
         sendJson(response, idempotency.cached.status, idempotency.cached.payload);
         return;
       }
-      const file = await this.validateRegisteredFile(openMatch[1]);
+      const file = await this.validateRegisteredFile(openMatch[1], workflowFolders);
       const classification = file ? classifySupportedFile(file.absolutePath) : null;
       if (!file || !classification) {
         sendJson(response, 409, errorPayload('STALE_FILE', 'The file changed or is no longer supported.'));
@@ -676,7 +702,7 @@ export class LocalApiServer {
         sendJson(response, idempotency.cached.status, idempotency.cached.payload);
         return;
       }
-      const file = await this.validateRegisteredFile(copyMatch[1]);
+      const file = await this.validateRegisteredFile(copyMatch[1], workflowFolders);
       const classification = file ? classifySupportedFile(file.absolutePath) : null;
       if (!file || !classification || classification.group !== 'print_ready') {
         sendJson(
@@ -734,7 +760,22 @@ export class LocalApiServer {
         return;
       }
       try {
-        const current = { ...project, score: 0, studentNumberMatch: false } satisfies FolderMatch;
+        const canonicalRoot = await realpath(workflowFolders[project.workflowFolder]);
+        const canonicalProject = await realpath(project.absolutePath);
+        if (!isPathWithinRoot(canonicalRoot, canonicalProject)) {
+          sendJson(
+            response,
+            403,
+            errorPayload('PATH_OUTSIDE_ROOT', 'The project folder is outside the configured root.'),
+          );
+          return;
+        }
+        const current = {
+          ...project,
+          absolutePath: canonicalProject,
+          score: 0,
+          studentNumberMatch: false,
+        } satisfies FolderMatch;
         const synced = await syncProjectFolder(workflowFolders, current, body.project);
         this.dependencies.registry.updateProject(syncMatch[1], synced);
         const payload = projectResolution(synced, body.project, this.dependencies.registry, 'matched');

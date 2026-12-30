@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, mkdir, readFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -113,6 +113,52 @@ test('helper API enforces deployed/dev CORS, PNA preflight, and the custom heade
       headers: { Origin: 'https://attacker.example', [LOCAL_HELPER_CLIENT_HEADER]: LOCAL_HELPER_CLIENT_VALUE }
     });
     assert.equal(rejected.status, 403);
+
+    // Malformed percent-encoding returns 400 rather than crashing with 500.
+    const malformed = await fetch(`http://127.0.0.1:${port}/v1/%ZZ`, {
+      headers: { Origin: 'http://localhost:5175', [LOCAL_HELPER_CLIENT_HEADER]: LOCAL_HELPER_CLIENT_VALUE }
+    });
+    assert.equal(malformed.status, 400);
+
+    // Deleting a registered file returns 409 STALE_FILE instead of 500.
+    const syncedFolder = path.join(workflowFolders.currently_printing, 'P107 API Test u12345678');
+    const filesRes = await fetch(`http://127.0.0.1:${port}/v1/projects/${createdProject.projectKey}/files`, {
+      headers: { Origin: 'http://localhost:5175', [LOCAL_HELPER_CLIENT_HEADER]: LOCAL_HELPER_CLIENT_VALUE }
+    });
+    assert.equal(filesRes.status, 200);
+    const listed = await filesRes.json() as { files: Array<{ fileId: string; filename: string }> };
+    const mailPart = listed.files.find((file) => file.filename === 'mail-part.STL');
+    assert.ok(mailPart);
+    await rm(path.join(syncedFolder, 'mail-part.STL'));
+    const deletedContent = await fetch(`http://127.0.0.1:${port}/v1/files/${mailPart.fileId}/content`, {
+      headers: { Origin: 'http://localhost:5175', [LOCAL_HELPER_CLIENT_HEADER]: LOCAL_HELPER_CLIENT_VALUE }
+    });
+    assert.equal(deletedContent.status, 409);
+
+    // Replacing a registered project folder with a junction/symlink outside workflow roots must not allow reading files outside root.
+    const outsideDir = await mkdtemp(path.join(os.tmpdir(), 'hexforge-api-outside-'));
+    try {
+      const secretFile = path.join(outsideDir, 'secret.stl');
+      await writeFile(secretFile, 'outside-secret');
+      await writeFile(path.join(syncedFolder, 'secret.stl'), 'outside-secret');
+      const rescan = await fetch(`http://127.0.0.1:${port}/v1/projects/${createdProject.projectKey}/files`, {
+        headers: { Origin: 'http://localhost:5175', [LOCAL_HELPER_CLIENT_HEADER]: LOCAL_HELPER_CLIENT_VALUE }
+      });
+      const rescanPayload = await rescan.json() as { files: Array<{ fileId: string; filename: string }> };
+      const registeredSecret = rescanPayload.files.find((file) => file.filename === 'secret.stl');
+      assert.ok(registeredSecret);
+      // Match exact mtime/size on outside file so only workflow-root containment blocks the junction escape.
+      const originalStat = await stat(path.join(syncedFolder, 'secret.stl'));
+      await utimes(secretFile, originalStat.atime, originalStat.mtime);
+      await rm(syncedFolder, { recursive: true, force: true });
+      await symlink(outsideDir, syncedFolder, process.platform === 'win32' ? 'junction' : 'dir');
+      const escapedRead = await fetch(`http://127.0.0.1:${port}/v1/files/${registeredSecret.fileId}/content`, {
+        headers: { Origin: 'http://localhost:5175', [LOCAL_HELPER_CLIENT_HEADER]: LOCAL_HELPER_CLIENT_VALUE }
+      });
+      assert.equal(escapedRead.status, 409);
+    } finally {
+      await rm(outsideDir, { recursive: true, force: true });
+    }
   } finally {
     await server.stop();
   }

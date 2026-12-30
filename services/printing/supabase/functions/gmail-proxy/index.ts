@@ -51,7 +51,7 @@ Deno.serve(async (request) => {
       return jsonResponse(request, { error: 'request_too_large' }, 413);
     }
 
-    let googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, {
+    let googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${allowed.path}`, {
       method: allowed.method,
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -62,7 +62,7 @@ Deno.serve(async (request) => {
 
     if (googleResponse.status === 401) {
       const renewedAccessToken = await getAccessToken(user.id, true);
-      googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${path}`, {
+      googleResponse = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me${allowed.path}`, {
         method: allowed.method,
         headers: {
           Authorization: `Bearer ${renewedAccessToken}`,

@@ -16,6 +16,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import ContentCopyOutlinedIcon from '@mui/icons-material/ContentCopyOutlined';
 import EmailOutlinedIcon from '@mui/icons-material/EmailOutlined';
 import type { HexForgeCollectionEmailDraft } from '@/api/printingCollections';
+import { sanitizeEmailHtml } from '../model/sanitizeEmailHtml';
 
 export type CollectionEmailPreviewData = {
   draft: HexForgeCollectionEmailDraft;
@@ -25,29 +26,6 @@ type CollectionEmailPreviewDialogProps = {
   data: CollectionEmailPreviewData | null;
   onClose: () => void;
   onNotify: (message: string, severity?: 'success' | 'error' | 'info') => void;
-};
-
-const sanitizeEmailHtml = (html: string) => {
-  const documentNode = new DOMParser().parseFromString(html, 'text/html');
-  documentNode
-    .querySelectorAll('script, iframe, object, embed, form, input, button, img, meta, base, link')
-    .forEach((node) => node.remove());
-  documentNode.body.querySelectorAll('*').forEach((element) => {
-    Array.from(element.attributes).forEach((attribute) => {
-      const name = attribute.name.toLowerCase();
-      const value = attribute.value.trim();
-      if (name.startsWith('on') || name === 'srcdoc') element.removeAttribute(attribute.name);
-      if ((name === 'href' || name === 'src') && !/^(https?:|mailto:|data:image\/)/i.test(value))
-        element.removeAttribute(attribute.name);
-      if (name === 'style' && /(expression\s*\(|javascript:|url\s*\()/i.test(value))
-        element.removeAttribute(attribute.name);
-    });
-    if (element.tagName === 'A') {
-      element.setAttribute('target', '_blank');
-      element.setAttribute('rel', 'noopener noreferrer');
-    }
-  });
-  return documentNode.body.innerHTML;
 };
 
 const plainTextToHtml = (value: string) => {
@@ -255,6 +233,7 @@ export default function CollectionEmailPreviewDialog({
                 <CopyIconButton label="Formatted body" onClick={() => void copyRichBody()} />
               </Stack>
               <Box
+                data-testid="collection-email-body"
                 sx={{
                   color: '#202124',
                   fontFamily: 'Arial, Helvetica, sans-serif',

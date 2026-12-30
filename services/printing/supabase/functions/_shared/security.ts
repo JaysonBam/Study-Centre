@@ -196,13 +196,32 @@ export const handleOptions = (request: Request) => {
   return new Response(null, { status: 204, headers: corsHeaders(request) });
 };
 
-export const safeReturnPath = (value: unknown) =>
-  typeof value === 'string'
-    && value.startsWith('/')
-    && !value.startsWith('//')
-    && !value.startsWith('/auth-callback')
-    ? value.slice(0, 1000)
-    : '/';
+export const safeReturnPath = (value: unknown) => {
+  if (typeof value !== 'string') return '/';
+  const candidate = value.slice(0, 1000);
+  if (
+    !candidate.startsWith('/')
+    || candidate.startsWith('//')
+    || candidate.includes('\\')
+    || /[\u0000-\u001f\u007f]/.test(candidate)
+  ) {
+    return '/';
+  }
+  try {
+    const parsed = new URL(candidate, 'https://return.invalid');
+    if (
+      parsed.origin !== 'https://return.invalid'
+      || !parsed.pathname.startsWith('/')
+      || parsed.pathname.startsWith('//')
+      || parsed.pathname.toLowerCase().startsWith('/auth-callback')
+    ) {
+      return '/';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/';
+  }
+};
 
 export const getWebOrigin = () => {
   const origins = configuredOrigins();

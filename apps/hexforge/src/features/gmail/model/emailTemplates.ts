@@ -106,23 +106,7 @@ const escapeHtml = (value: string) =>
     .replace(/'/g, '&#39;');
 
 const stripTags = (html: string): string => {
-  if (typeof document !== 'undefined') {
-    const element = document.createElement('div');
-    element.innerHTML = html
-      .replace(
-        /<a\b([^>]*)href=["']([^"']+)["']([^>]*)>(.*?)<\/a>/gi,
-        (_match: string, _before: string, href: string, _after: string, label: string) => {
-          const plainLabel: string = stripTags(label);
-          return plainLabel && plainLabel !== href ? `${plainLabel}: ${href}` : href;
-        },
-      )
-      .replace(/<\/p>/gi, '</p>\n\n')
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/li>/gi, '</li>\n');
-    return element.textContent || '';
-  }
-
-  return html
+  const transformed = html
     .replace(
       /<a\b([^>]*)href=["']([^"']+)["']([^>]*)>(.*?)<\/a>/gi,
       (_match: string, _before: string, href: string, _after: string, label: string) => {
@@ -130,8 +114,18 @@ const stripTags = (html: string): string => {
         return plainLabel && plainLabel !== href ? `${plainLabel}: ${href}` : href;
       },
     )
+    .replace(/<\/p>/gi, '</p>\n\n')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/li>/gi, '</li>\n');
+
+  if (typeof DOMParser !== 'undefined') {
+    const parsed = new DOMParser().parseFromString(transformed, 'text/html');
+    parsed.querySelectorAll('script, style, template, noscript').forEach((node) => node.remove());
+    return parsed.body.textContent || '';
+  }
+
+  return transformed
+    .replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<[^>]+>/g, '')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
