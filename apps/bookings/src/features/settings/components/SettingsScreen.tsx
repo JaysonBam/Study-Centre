@@ -23,7 +23,6 @@ import {
   TableHead,
   TableRow,
   Checkbox,
-  CircularProgress,
   LinearProgress,
 } from '@mui/material';
 import SaveIcon from '@mui/icons-material/Save';
@@ -102,7 +101,7 @@ export default function SettingsPage() {
           <Button
             variant="contained"
             color="primary"
-            startIcon={savingAll ? <CircularProgress size={18} color="inherit" /> : <SaveIcon />}
+            startIcon={<SaveIcon />}
             onClick={saveAllRooms}
             disabled={!ready || loadingRooms || loadingCourses || savingAll}
           >

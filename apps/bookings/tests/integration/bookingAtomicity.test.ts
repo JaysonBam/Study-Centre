@@ -318,3 +318,20 @@ test('group writes check the whole displayed group before changing any member', 
     { bulk_booking_id: 'successor', state: 'Active' },
   ])
 })
+
+test('single edits and deletes require the row shown at confirmation', async () => {
+  await db.exec(`insert into bookings(room_id, booking_day, start_time, end_time, booked_by, state)
+    values (1,'2026-10-02','10:00','11:00','Original','Reserved')`)
+  const read = async () => (await asUser('select jsonb_agg(b) as rows from bookings b')).rows[0].rows
+  const write = (expected: unknown, action: string) =>
+    asUser('select public.change_booking_group(null,$1,$2,$3)', [JSON.stringify(expected), action, JSON.stringify({state:'Active'})])
+  const stale = await read()
+  await db.exec("update bookings set booked_by = 'Other desk'")
+  for (const action of ['delete', 'update']) await assert.rejects(write(stale, action), /Booking changed/)
+  await write(await read(), 'update')
+  const updated = await read()
+  assert.equal(updated[0].booked_by, 'Other desk')
+  assert.equal(updated[0].state, 'Active')
+  await write(updated, 'delete')
+  assert.equal(await read(), null)
+})

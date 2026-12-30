@@ -38,7 +38,7 @@ export async function createBookings(records: Record<string, unknown> | Record<s
 }
 
 export const changeBookingGroup = (
-  groupId: string,
+  groupId: string | null,
   expected: { id: string | number }[],
   action: 'update' | 'extend' | 'delete',
   changes: Record<string, unknown> = {},
@@ -80,18 +80,19 @@ export const endEarlierBookings = (
       .select('id, end_time'),
   );
 
-async function changeBooking(id: string | number, updates?: Record<string, unknown>) {
-  const query = updates ? supabase.from('bookings').update(updates) : supabase.from('bookings').delete();
-  const result = await apiResult(query.eq('id', id).select('id').single());
-  if (result.error?.code === 'PGRST116' || (!result.error && String(result.data?.id) !== String(id))) {
+type BookingSnapshot = { id: string | number };
+
+async function changeBooking(booking: BookingSnapshot, updates?: Record<string, unknown>) {
+  const result = await changeBookingGroup(null, [booking], updates ? 'update' : 'delete', updates);
+  if (result.error) return { data: null, error: result.error };
+  if (!confirmedGroup([booking], result.data))
     return { data: null, error: { message: 'Booking changed or unavailable. Refresh the schedule.' } };
-  }
-  return result;
+  return { data: { id: booking.id }, error: null };
 }
 
-export const deleteBooking = (id: string | number) => changeBooking(id);
-export const updateBooking = (id: string | number, updates: Record<string, unknown>) =>
-  changeBooking(id, updates);
+export const deleteBooking = (booking: BookingSnapshot) => changeBooking(booking);
+export const updateBooking = (booking: BookingSnapshot, updates: Record<string, unknown>) =>
+  changeBooking(booking, updates);
 
 export const saveBookingWithReclaim = (parameters: Record<string, unknown>) =>
   apiResult(supabase.rpc('save_booking_with_reclaim', parameters));
@@ -125,13 +126,7 @@ export const getBooking = (id: string | number) =>
   apiResult(supabase.from('bookings').select('*').eq('id', id).single());
 
 export const getBookingHandover = (id: string | number) =>
-  apiResult(
-    supabase
-      .from('bookings')
-      .select('start_time, end_time, booking_day, borrowed_items, bulk_booking_id, room_id, rooms(name)')
-      .eq('id', id)
-      .single(),
-  );
+  apiResult(supabase.from('bookings').select('*, rooms(name)').eq('id', id).single());
 
 export function confirmedGroup(
   expected: { id: number | string }[],

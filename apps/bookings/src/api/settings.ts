@@ -16,9 +16,6 @@ export function saveSetting(key: string, value: object, original: unknown) {
 export const getScheduleSettings = () =>
   apiResult(supabase.from('settings').select('key, value').in('key', ['operation_hours', 'testing_clock']));
 
-export const getOperationHours = () =>
-  apiResult(supabase.from('settings').select('value').eq('key', 'operation_hours').maybeSingle());
-
 export const getRequiredOperationHours = () =>
   apiResult(supabase.from('settings').select('value').eq('key', 'operation_hours').single());
 

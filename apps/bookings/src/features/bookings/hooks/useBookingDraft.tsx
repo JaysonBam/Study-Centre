@@ -1,11 +1,12 @@
-import { getOperationHours } from '@/api/settings';
+import { parseOpeningHours } from '@/api/scheduleBootstrap';
+import { getRequiredOperationHours } from '@/api/settings';
 import { getBookingGroup, listAvailabilityBookings } from '@/api/bookings';
 import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { format, parseISO } from 'date-fns';
 import { getRoomAvailability, rankRooms } from '../model/roomRecommendations';
 import { useConfirm } from '../context/ConfirmDialogContext';
 import { useNow } from '../context/NowContext';
-import { type BookingRange } from '@/shared/lib/bookingEntry';
+import { timeMinutes, type BookingRange } from '@/shared/lib/bookingEntry';
 import type { BookingPanelProps } from '../types';
 
 export function useBookingDraft({
@@ -232,18 +233,12 @@ export function useBookingDraft({
     () => openingHoursProp ?? { start: '06:00', end: '21:00' },
   );
 
-  const [hoursReady, setHoursReady] = useState(() => Boolean(openingHoursProp));
+  const [hoursReady, setHoursReady] = useState(false);
+  const hoursRequest = useRef(0);
 
   const smartRequestId = useRef(0);
 
   const smartRequestedDuration = useRef('');
-
-  useEffect(() => {
-    if (openingHoursProp) {
-      setOpeningHours(openingHoursProp);
-      setHoursReady(true);
-    }
-  }, [openingHoursProp]);
 
   useEffect(() => {
     smartRequestId.current += 1;
@@ -254,29 +249,23 @@ export function useBookingDraft({
   }, [open, startDate, startClock, openingHours, rooms, currentTime]);
 
   useEffect(() => {
+    const request = ++hoursRequest.current;
+    setHoursReady(false);
     if (!open || prefill?.loadingBooking) return;
-    let cancelled = false;
-    if (!openingHoursProp) setHoursReady(false);
-    const loadHours = async () => {
-      const { data, error } = await getOperationHours();
-      if (cancelled) return;
-      if (error) {
-        if (!openingHoursProp) showToast('Warning', 'Could not load opening hours', 'info');
+
+    // Bootstrap hours are for display only. Each form must validate against a fresh read.
+    void getRequiredOperationHours().then(({ data, error }) => {
+      if (request !== hoursRequest.current) return;
+      const { start, end } = parseOpeningHours(data?.value);
+      if (error || !data?.value || !(timeMinutes(start) < timeMinutes(end))) {
+        showToast('Warning', 'Could not load opening hours', 'info');
         return;
       }
-      const value = data?.value as any;
-      const nextHours = {
-        start: value?.start ?? value?.open ?? '06:00',
-        end: value?.end ?? value?.close ?? '21:00',
-      };
-      setOpeningHours((prev) =>
-        prev.start === nextHours.start && prev.end === nextHours.end ? prev : nextHours,
-      );
+      setOpeningHours((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
       setHoursReady(true);
-    };
-    void loadHours();
+    });
     return () => {
-      cancelled = true;
+      hoursRequest.current++;
     };
   }, [open, prefill?.loadingBooking, openingHoursProp]);
 

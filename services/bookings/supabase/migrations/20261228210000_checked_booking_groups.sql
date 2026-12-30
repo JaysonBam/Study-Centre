@@ -18,11 +18,16 @@ begin
   select jsonb_agg(to_jsonb(b) order by b.id), array_agg(b.id order by b.id)
     into v_current, v_ids
   from (
-    select * from public.bookings where bulk_booking_id = p_group order by id for update
+    -- A null group targets just the displayed booking, including "This Only" on a group.
+    select * from public.bookings
+    where bulk_booking_id = p_group
+       or (p_group is null and id = (p_expected->0->>'id')::integer)
+    order by id for update
   ) b;
   select jsonb_agg(row_data order by (row_data->>'id')::integer)
     into v_expected from jsonb_array_elements(p_expected) row_data;
   if v_current is null or v_current is distinct from v_expected then
+    if p_group is null then raise exception 'Booking changed. Reopen it before trying again.'; end if;
     raise exception 'Booking group changed. Reopen the booking before trying again.';
   end if;
 
@@ -31,12 +36,12 @@ begin
     get diagnostics v_count = row_count;
   elsif p_action = 'update' then
     update public.bookings b set
-      (booking_day, start_time, end_time, state, course_id, course_name, booked_by, student_numbers) =
-      (select r.booking_day, r.start_time, r.end_time, r.state, r.course_id, r.course_name, r.booked_by, r.student_numbers
+      (room_id, borrowed_items, booking_day, start_time, end_time, state, course_id, course_name, booked_by, student_numbers) =
+      (select r.room_id, r.borrowed_items, r.booking_day, r.start_time, r.end_time, r.state, r.course_id, r.course_name, r.booked_by, r.student_numbers
        from jsonb_populate_record(b, p_changes) r)
     where b.id = any(v_ids);
     get diagnostics v_count = row_count;
-  elsif p_action = 'extend' then
+  elsif p_action = 'extend' and p_group is not null then
     v_count := public.extend_booking_group(
       p_group, p_changes->>'p_new_bulk_booking_id', (p_changes->>'p_end_time')::time,
       (p_changes->>'p_extended_end_time')::time, p_changes->>'p_booked_by',
@@ -47,6 +52,7 @@ begin
   end if;
 
   if v_count is distinct from cardinality(v_ids) then
+    if p_group is null then raise exception 'Booking changed. Reopen it before trying again.'; end if;
     raise exception 'Booking group changed. Reopen the booking before trying again.';
   end if;
   return (select jsonb_agg(jsonb_build_object('id', id)) from unnest(v_ids) id);

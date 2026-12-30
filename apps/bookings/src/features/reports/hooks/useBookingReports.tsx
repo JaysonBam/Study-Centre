@@ -31,13 +31,7 @@ export function useBookingReports() {
         Analytics & Reports
       </Typography>,
     );
-    const preloadTimer = window.setTimeout(() => {
-      void import('xlsx').catch(() => {});
-    }, 0);
-    return () => {
-      window.clearTimeout(preloadTimer);
-      setHeaderContent(null);
-    };
+    return () => setHeaderContent(null);
   }, [setHeaderContent]);
 
   const handleCloseSnackbar = () => setSnackbar({ ...snackbar, open: false });
@@ -179,12 +173,11 @@ export function useBookingReports() {
         };
       });
 
-      const collator = new Intl.Collator();
       rawData.sort((a, b) => {
         const dateCompare = a.Date.getTime() - b.Date.getTime();
         if (dateCompare !== 0) return dateCompare;
 
-        const roomCompare = collator.compare(a.Room, b.Room);
+        const roomCompare = a.Room.localeCompare(b.Room);
         if (roomCompare !== 0) return roomCompare;
 
         return a['Start Time'] - b['Start Time'];
@@ -211,7 +204,7 @@ export function useBookingReports() {
           'Total Bookings': stats.bookings,
           'Total Hours': Number(stats.hours.toFixed(2)),
         }))
-        .sort((a, b) => collator.compare(a.Room, b.Room));
+        .sort((a, b) => a.Room.localeCompare(b.Room));
 
       const courseStats: Record<string, { bookings: number; hours: number }> = {};
 
@@ -239,101 +232,128 @@ export function useBookingReports() {
           'Total Bookings': stats.bookings,
           'Total Hours': Number(stats.hours.toFixed(2)),
         }))
-        .sort((a, b) => collator.compare(a.Course, b.Course));
+        .sort((a, b) => a.Course.localeCompare(b.Course));
 
       const wb = XLSX.utils.book_new();
-      const timeFmt = XLSX.SSF.get_table()[20] || 'h:mm'; // Use 24-hour Time format (ID 20)
 
-      const rawHeaders = [
-        'Date',
-        'Room',
-        'Course',
-        'Start Time',
-        'End Time',
-        'Duration (Hours)',
-        'Booked By',
-        'Student Numbers',
-        'Student Count',
-      ];
-      const rawWidths = rawHeaders.map((h) => h.length);
-      const rawAoa: unknown[][] = new Array(rawData.length + 1);
-      rawAoa[0] = rawHeaders;
-      for (let i = 0; i < rawData.length; i++) {
-        const row = rawData[i];
-        const durStr = row['Duration (Hours)'].toString();
-        const countStr = row['Student Count'].toString();
-        const startStr = row['Start Time'].toString();
-        const endStr = row['End Time'].toString();
-        if (12 > rawWidths[0]) rawWidths[0] = 12;
-        if (row.Room.length > rawWidths[1]) rawWidths[1] = row.Room.length;
-        if (row.Course.length > rawWidths[2]) rawWidths[2] = row.Course.length;
-        if (startStr.length > rawWidths[3]) rawWidths[3] = startStr.length;
-        if (endStr.length > rawWidths[4]) rawWidths[4] = endStr.length;
-        if (durStr.length > rawWidths[5]) rawWidths[5] = durStr.length;
-        if (row['Booked By'].length > rawWidths[6]) rawWidths[6] = row['Booked By'].length;
-        if (row['Student Numbers'].length > rawWidths[7]) rawWidths[7] = row['Student Numbers'].length;
-        if (countStr.length > rawWidths[8]) rawWidths[8] = countStr.length;
-        rawAoa[i + 1] = [
-          { t: 'd', v: row.Date, z: 'dd/mm/yyyy' },
-          { t: 's', v: row.Room, z: '@' },
-          { t: 's', v: row.Course, z: '@' },
-          { t: 'n', v: row['Start Time'], z: timeFmt },
-          { t: 'n', v: row['End Time'], z: timeFmt },
-          { t: 'n', v: row['Duration (Hours)'], z: '0.00' },
-          { t: 's', v: row['Booked By'], z: '@' },
-          { t: 's', v: row['Student Numbers'], z: '@' },
-          { t: 'n', v: row['Student Count'], z: '0' },
-        ];
+      const ws1 = XLSX.utils.json_to_sheet(rawData || [], { cellDates: true });
+
+      if (ws1['!ref']) {
+        const range = XLSX.utils.decode_range(ws1['!ref']);
+        // Force explicit Excel cell formats to prevent auto-coercion.
+        const timeFmt = XLSX.SSF.get_table()[20] || 'h:mm'; // Use 24-hour Time format (ID 20)
+
+        for (let R = range.s.r + 1; R <= range.e.r; ++R) {
+          const dateCell = ws1[XLSX.utils.encode_cell({ r: R, c: 0 })];
+          if (dateCell) {
+            dateCell.t = 'd';
+            dateCell.z = 'dd/mm/yyyy';
+          }
+
+          const roomCell = ws1[XLSX.utils.encode_cell({ r: R, c: 1 })];
+          if (roomCell) {
+            roomCell.t = 's';
+            roomCell.z = '@';
+          }
+
+          const courseCell = ws1[XLSX.utils.encode_cell({ r: R, c: 2 })];
+          if (courseCell) {
+            courseCell.t = 's';
+            courseCell.z = '@';
+          }
+
+          const startCell = ws1[XLSX.utils.encode_cell({ r: R, c: 3 })];
+          if (startCell) {
+            startCell.t = 'n';
+            startCell.z = timeFmt;
+          }
+
+          const endCell = ws1[XLSX.utils.encode_cell({ r: R, c: 4 })];
+          if (endCell) {
+            endCell.t = 'n';
+            endCell.z = timeFmt;
+          }
+
+          const durCell = ws1[XLSX.utils.encode_cell({ r: R, c: 5 })];
+          if (durCell) {
+            durCell.t = 'n';
+            durCell.z = '0.00';
+          }
+
+          const bookedByCell = ws1[XLSX.utils.encode_cell({ r: R, c: 6 })];
+          if (bookedByCell) {
+            bookedByCell.t = 's';
+            bookedByCell.z = '@';
+          }
+
+          const studNumCell = ws1[XLSX.utils.encode_cell({ r: R, c: 7 })];
+          if (studNumCell) {
+            studNumCell.t = 's';
+            studNumCell.z = '@';
+          }
+
+          const studCountCell = ws1[XLSX.utils.encode_cell({ r: R, c: 8 })];
+          if (studCountCell) {
+            studCountCell.t = 'n';
+            studCountCell.z = '0';
+          }
+        }
       }
-      const ws1: WorkSheet = XLSX.utils.aoa_to_sheet(rawAoa, { cellDates: true, dense: true });
-      ws1['!cols'] = rawWidths.map((w) => ({ wch: w + 2 }));
+
       XLSX.utils.book_append_sheet(wb, ws1, 'Raw Data');
 
-      const buildStatSheet = (
-        labelHeader: string,
-        rows: Array<{ label: string; totalBookings: number; totalHours: number }>,
-      ): WorkSheet => {
-        const headers = [labelHeader, 'Total Bookings', 'Total Hours'];
-        const widths = headers.map((h) => h.length);
-        const aoa: unknown[][] = new Array(rows.length + 1);
-        aoa[0] = headers;
-        for (let i = 0; i < rows.length; i++) {
-          const item = rows[i];
-          const countStr = item.totalBookings.toString();
-          const hoursStr = item.totalHours.toString();
-          if (item.label.length > widths[0]) widths[0] = item.label.length;
-          if (countStr.length > widths[1]) widths[1] = countStr.length;
-          if (hoursStr.length > widths[2]) widths[2] = hoursStr.length;
-          aoa[i + 1] = [
-            { t: 's', v: item.label, z: '@' },
-            { t: 'n', v: item.totalBookings, z: '0' },
-            { t: 'n', v: item.totalHours, z: '0.00' },
-          ];
+      const formatStatSheet = (ws: WorkSheet) => {
+        if (!ws['!ref']) return;
+        const range = XLSX.utils.decode_range(ws['!ref']);
+        for (let R = range.s.r + 1; R <= range.e.r; ++R) {
+          const labelCell = ws[XLSX.utils.encode_cell({ r: R, c: 0 })];
+          if (labelCell) {
+            labelCell.t = 's';
+            labelCell.z = '@';
+          }
+
+          const countCell = ws[XLSX.utils.encode_cell({ r: R, c: 1 })];
+          if (countCell) {
+            countCell.t = 'n';
+            countCell.z = '0';
+          }
+
+          const hourCell = ws[XLSX.utils.encode_cell({ r: R, c: 2 })];
+          if (hourCell) {
+            hourCell.t = 'n';
+            hourCell.z = '0.00';
+          }
         }
-        const ws: WorkSheet = XLSX.utils.aoa_to_sheet(aoa, { dense: true });
-        ws['!cols'] = widths.map((w) => ({ wch: w + 2 }));
-        return ws;
       };
 
-      const ws2 = buildStatSheet(
-        'Room',
-        roomReport.map((item) => ({
-          label: item.Room,
-          totalBookings: item['Total Bookings'],
-          totalHours: item['Total Hours'],
-        })),
-      );
+      const ws2 = XLSX.utils.json_to_sheet(roomReport);
+      formatStatSheet(ws2);
       XLSX.utils.book_append_sheet(wb, ws2, 'Room Stats');
 
-      const ws3 = buildStatSheet(
-        'Course',
-        courseReport.map((item) => ({
-          label: item.Course,
-          totalBookings: item['Total Bookings'],
-          totalHours: item['Total Hours'],
-        })),
-      );
+      const ws3 = XLSX.utils.json_to_sheet(courseReport);
+      formatStatSheet(ws3);
       XLSX.utils.book_append_sheet(wb, ws3, 'Course Stats');
+
+      const setColWidth = (ws: WorkSheet, data: any[]) => {
+        if (data.length === 0) return;
+        // Size each column to the longest value in that column.
+        const cols = Object.keys(data[0]).map((key) => {
+          const maxLen = Math.max(
+            key.length,
+            ...data.map((row) => {
+              const val = row[key];
+              if (val instanceof Date) return 12; // Fixed width for dates
+              return val ? val.toString().length : 0;
+            }),
+          );
+          return { wch: maxLen + 2 };
+        });
+        ws['!cols'] = cols;
+      };
+
+      setColWidth(ws1, rawData || []);
+      setColWidth(ws2, roomReport);
+      setColWidth(ws3, courseReport);
 
       XLSX.writeFile(wb, `Booking_Report_${selectedMonth}.xlsx`);
 

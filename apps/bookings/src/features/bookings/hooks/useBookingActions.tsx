@@ -288,7 +288,8 @@ export function useBookingActions(
   };
 
   const validateDetails = () => {
-    const next = validateSchedule(startDate, startClock, duration, openingHours);
+    const length = Number(duration) + Number(selectedExtension || 0);
+    const next = validateSchedule(startDate, startClock, String(length), openingHours);
     if (!roomId) next.roomId = 'Select a room.';
     if (!staffName.trim()) next.staffName = 'Enter the staff name.';
     if (!selectedCourseId) next.selectedCourseId = 'Select a course.';
@@ -453,7 +454,7 @@ export function useBookingActions(
         if (now < end) {
           if (now <= start) {
             if (prefill?.booking) {
-              const { error } = await deleteBooking(prefill.booking.id);
+              const { error } = await deleteBooking(prefill.booking);
               if (error) throw error;
               showToast('Deleted', 'Booking deleted.', 'info');
             } else {
@@ -627,7 +628,7 @@ export function useBookingActions(
               end_time: endStr,
               state,
             };
-            const { data: updatedRow, error } = await updateBooking(prefill.booking.id, payload);
+            const { data: updatedRow, error } = await updateBooking(prefill.booking, payload);
             if (error) throw error;
             confirmedPatch = {
               date: booking_day,
@@ -944,7 +945,7 @@ export function useBookingActions(
         }
         deletedIds = data.map((row: { id: string | number }) => String(row.id));
       } else {
-        const { error } = await deleteBooking(prefill.booking.id);
+        const { error } = await deleteBooking(prefill.booking);
         if (error) throw error;
         deletedIds = [String(prefill.booking.id)];
       }

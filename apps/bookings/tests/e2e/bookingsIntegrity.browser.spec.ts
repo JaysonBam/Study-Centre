@@ -735,3 +735,26 @@ test('removing a member while delete confirmation is open preserves the rest of 
   await expect(edit).toBeVisible()
   expect((await db.query('select room_id from bookings')).rows).toEqual([{room_id: 1}])
 })
+
+test('cached hours never authorize an edit during or after a failed refresh', async ({ page, context }) => {
+  await seedBookingsClock('10:30')
+  await db.exec(`insert into bookings(room_id, course_id, booking_day, start_time, end_time, booked_by, state)
+    values (1,1,'2026-10-02','10:00','11:00','Hours check','Active')`)
+  await prepareContext(context, accounts.user)
+  await page.goto('/bookings')
+  await expect(page.locator('main').getByText('Hours check')).toBeVisible()
+  const release = Promise.withResolvers<void>()
+  await page.route('**/rest/v1/settings*', async route => {
+    if (new URL(route.request().url()).searchParams.get('key') !== 'eq.operation_hours') return route.fallback()
+    await release.promise
+    await route.fulfill({ status: 403, json: { message: 'Unavailable' } })
+  })
+  const edit = await openEditDialog(page, 'Hours check')
+  const save = edit.getByRole('button', { name: 'Update', exact: true })
+  await save.click()
+  await expect(edit.getByText(/Opening hours have not loaded/)).toBeVisible()
+  release.resolve()
+  await expect(page.getByText(/Could not load opening hours/)).toBeVisible()
+  await save.click()
+  await expect(edit.getByText(/Opening hours have not loaded/)).toBeVisible()
+})

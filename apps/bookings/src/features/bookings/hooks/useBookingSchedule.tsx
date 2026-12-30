@@ -256,7 +256,8 @@ export function useBookingSchedule() {
 
         if (fetchError || !booking) throw fetchError || new Error('Booking not found');
 
-        const roomName = (booking as any).rooms?.name || `Room ${booking.room_id}`;
+        const { rooms: room, ...snapshot } = booking;
+        const roomName = (room as any)?.name || `Room ${booking.room_id}`;
         const startTime = format(parseISO(`${booking.booking_day}T${booking.start_time}`), 'HH:mm');
         const endTime = format(parseISO(`${booking.booking_day}T${booking.end_time}`), 'HH:mm');
 
@@ -357,7 +358,7 @@ export function useBookingSchedule() {
             if (now < bookingEnd) {
               // End-before-start deletes; mid-session end truncates end_time.
               if (now <= bookingStart) {
-                const { error } = await deleteBooking(bookingId);
+                const { error } = await deleteBooking(snapshot);
                 if (error) throw error;
                 applyConfirmedPatch({ date: booking.booking_day, removeIds: [String(bookingId)] });
                 setRefreshGridTrigger((prev) => prev + 1);
@@ -365,7 +366,7 @@ export function useBookingSchedule() {
                 return;
               } else {
                 const newEndTime = format(now, 'HH:mm:ss');
-                const { error } = await updateBooking(bookingId, { state: newState, end_time: newEndTime });
+                const { error } = await updateBooking(snapshot, { state: newState, end_time: newEndTime });
                 if (error) throw error;
                 applyConfirmedPatch({
                   date: booking.booking_day,
@@ -389,7 +390,7 @@ export function useBookingSchedule() {
                 return;
               }
             } else {
-              const { error } = await updateBooking(bookingId, { state: newState });
+              const { error } = await updateBooking(snapshot, { state: newState });
               if (error) throw error;
               applyConfirmedPatch({
                 date: booking.booking_day,
@@ -434,7 +435,7 @@ export function useBookingSchedule() {
 
           showToast('Success', `Group ${newState.toLowerCase()}`, 'success');
         } else {
-          const { error } = await updateBooking(bookingId, { state: newState });
+          const { error } = await updateBooking(snapshot, { state: newState });
           if (error) throw error;
           applyConfirmedPatch({
             date: booking.booking_day,
